@@ -895,6 +895,7 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .auth-links { display: grid; gap: 4px; margin-top: 8px; }
 .auth-switch { width: 100%; margin-top: 4px; }
 
+.admin-page { padding-bottom: 84px; }
 .admin-layout { display: grid; grid-template-columns: 209px minmax(0, 1fr); gap: 20px; align-items: start; }
 .admin-navigation { position: sticky; top: 91px; display: grid; gap: 5px; padding: 8px; }
 .admin-navigation button { display: grid; grid-template-columns: auto 1fr auto; text-align: left; justify-items: start; border-color: transparent; padding: 10px; font-size: .85rem; }
@@ -934,10 +935,11 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .admin-documents textarea { min-height: 145px; }
 .admin-documents > p { margin: 10px 0; color: var(--muted); }
 .admin-stock h2 { margin-bottom: 10px; }
-.admin-stock .stock { display: grid; grid-template-columns: minmax(0, .5fr) minmax(0, .8fr) auto; align-items: end; gap: 7px; padding-block: 12px; border-bottom: 1px solid var(--border); }
+.admin-stock .stock { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, .85fr) auto; align-items: end; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--border); }
 .stock :is(strong, p) { grid-column: 1 / -1; }
 .stock p { color: var(--muted); font-size: .81rem; }
-.stock label { margin: 0; }
+.stock label { margin: 0; font-size: .8rem; }
+.stock button { white-space: nowrap; }
 .admin-stock form:last-child h3 { margin-top: 17px; }
 .admin-content > fieldset > .order-card { margin-top: 12px; }
 .admin-content > fieldset > .order-card h3 { margin-top: 4px; }

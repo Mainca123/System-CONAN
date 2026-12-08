@@ -310,10 +310,12 @@ function App() {
         </div>
       </footer>
       {notice && <div role="status" className="toast"><Icon name="check" size={19} /> {notice}</div>}
-      <button className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined} onClick={() => setChat((value) => !value)}>
-        <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
-      </button>
-      {chat && (
+      {page !== "admin" && (
+        <button className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined} onClick={() => setChat((value) => !value)}>
+          <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
+        </button>
+      )}
+      {chat && page !== "admin" && (
         <AssistantChat
           close={() => setChat(false)}
           messages={chatMessages}

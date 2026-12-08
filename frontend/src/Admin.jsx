@@ -217,16 +217,19 @@ export default function Admin({ catalog }) {
                     <p>
                       {money(v.price)} · Tổng tồn {v.on_hand} · Đang giữ {v.held} · Có thể bán {v.available}
                     </p>
-                    <input
-                      type="number"
-                      name="delta"
-                      defaultValue="0"
-                      min="-2147483648"
-                      max="2147483647"
-                      required
-                      placeholder="+ nhập / − giảm"
-                      aria-label="Lượng điều chỉnh"
-                    />{" "}
+                    <label>
+                      Điều chỉnh (+/-)
+                      <input
+                        type="number"
+                        name="delta"
+                        defaultValue="0"
+                        min="-2147483648"
+                        max="2147483647"
+                        required
+                        placeholder="+ nhập / − giảm"
+                        aria-label="Lượng điều chỉnh"
+                      />
+                    </label>
                     <label>
                       Giá bán (đ)
                       <input
