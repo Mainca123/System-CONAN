@@ -10,12 +10,10 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import vn.conan.common.security.SessionAuthenticationMechanism.SessionRequest;
 import vn.conan.modules.auth.application.UserSessionService;
-import vn.conan.modules.auth.infrastructure.AuthUserMapper;
 
 @ApplicationScoped
 public class SessionIdentityProvider implements IdentityProvider<SessionRequest> {
   @Inject UserSessionService sessions;
-  @Inject AuthUserMapper mapper;
 
   @Override
   public Class<SessionRequest> getRequestType() {
@@ -25,11 +23,11 @@ public class SessionIdentityProvider implements IdentityProvider<SessionRequest>
   @Override
   public Uni<SecurityIdentity> authenticate(SessionRequest request, AuthenticationRequestContext context) {
     return context.runBlocking(() -> {
-      var user = sessions.activeUser(request.token).orElseThrow(AuthenticationFailedException::new);
+      var user = sessions.activeUserProfile(request.token).orElseThrow(AuthenticationFailedException::new);
       return QuarkusSecurityIdentity.builder()
-          .setPrincipal(user::getId)
-          .addRole(user.getRole())
-          .addAttribute(SessionToken.USER_ATTRIBUTE, mapper.toResponse(user))
+          .setPrincipal(user::id)
+          .addRole(user.role())
+          .addAttribute(SessionToken.USER_ATTRIBUTE, user)
           .build();
     });
   }

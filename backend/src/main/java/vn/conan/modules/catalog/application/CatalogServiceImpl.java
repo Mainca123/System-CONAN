@@ -2,9 +2,12 @@ package vn.conan.modules.catalog.application;
 
 import static vn.conan.common.domain.Validation.required;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import java.time.Duration;
 import java.util.List;
 import vn.conan.common.domain.BusinessException;
 import vn.conan.modules.catalog.api.BookRequest;
@@ -20,9 +23,19 @@ import vn.conan.modules.catalog.infrastructure.SkuRepository;
 
 @ApplicationScoped
 public class CatalogServiceImpl implements CatalogService {
+  private static final String ALL_BOOKS_KEY = "all";
+
   private final CatalogRepository books;
   private final SkuRepository inventory;
   private final CatalogMapper mapper;
+  private final Cache<String, List<BookSummaryResponse>> summaryCache = Caffeine.newBuilder()
+      .expireAfterWrite(Duration.ofMinutes(2))
+      .maximumSize(4)
+      .build();
+  private final Cache<Integer, BookDetailResponse> detailCache = Caffeine.newBuilder()
+      .expireAfterWrite(Duration.ofMinutes(2))
+      .maximumSize(256)
+      .build();
 
   @Inject
   public CatalogServiceImpl(CatalogRepository books, SkuRepository inventory, CatalogMapper mapper) {
@@ -33,15 +46,22 @@ public class CatalogServiceImpl implements CatalogService {
 
   @Override
   public List<BookSummaryResponse> list() {
-    return books.listSummaries().stream()
+    List<BookSummaryResponse> cached = summaryCache.getIfPresent(ALL_BOOKS_KEY);
+    if (cached != null) return cached;
+    List<BookSummaryResponse> fresh = books.listSummaries().stream()
         .map(row -> mapper.toSummary(row.book(), row.price(), row.available()))
         .toList();
+    summaryCache.put(ALL_BOOKS_KEY, fresh);
+    return fresh;
   }
 
   @Override
-  @Transactional
   public BookDetailResponse detail(int id) {
-    return detailOf(books.findActive(id).orElseThrow(CatalogServiceImpl::notFound));
+    BookDetailResponse cached = detailCache.getIfPresent(id);
+    if (cached != null) return cached;
+    BookDetailResponse fresh = detailOf(books.findActive(id).orElseThrow(CatalogServiceImpl::notFound));
+    detailCache.put(id, fresh);
+    return fresh;
   }
 
   @Override
@@ -49,6 +69,7 @@ public class CatalogServiceImpl implements CatalogService {
   public BookDetailResponse create(BookRequest request) {
     BookEntity book = mapper.toEntity(validate(request));
     books.persist(book);
+    evictCache();
     return detailOf(book);
   }
 
@@ -58,6 +79,7 @@ public class CatalogServiceImpl implements CatalogService {
     BookRequest validated = validate(request);
     BookEntity book = books.lockActive(id).orElseThrow(CatalogServiceImpl::notFound);
     mapper.update(validated, book);
+    evictCache();
     return detailOf(book);
   }
 
@@ -65,6 +87,7 @@ public class CatalogServiceImpl implements CatalogService {
   @Transactional
   public void archive(int id) {
     books.lockActive(id).orElseThrow(CatalogServiceImpl::notFound).archive();
+    evictCache();
   }
 
   @Override
@@ -81,6 +104,7 @@ public class CatalogServiceImpl implements CatalogService {
     }
     var variant = new VariantRequest(request.volume(), edition, request.price(), request.quantity());
     inventory.persist(mapper.toEntity(book, variant));
+    evictCache();
     return detailOf(book);
   }
 
@@ -102,7 +126,14 @@ public class CatalogServiceImpl implements CatalogService {
     }
     sku.setOnHand((int) quantity);
     if (price != null) sku.setPrice(price);
+    evictCache();
     return mapper.toStock(sku);
+  }
+
+  @Override
+  public void evictCache() {
+    summaryCache.invalidateAll();
+    detailCache.invalidateAll();
   }
 
   private BookDetailResponse detailOf(BookEntity book) {

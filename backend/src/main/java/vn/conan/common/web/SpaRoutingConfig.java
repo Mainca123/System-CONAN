@@ -10,12 +10,22 @@ public class SpaRoutingConfig {
       SpaRoutingConfig.class.getResource("/META-INF/resources/index.html") != null;
 
   void register(@Observes Router router) {
-    // Security headers previously added by Nginx gateway, applied on every response.
+    // Security headers + static asset Cache-Control for fast repeat loads.
     router.route().order(-100).handler(ctx -> {
-      ctx.response()
+      String path = ctx.normalizedPath();
+      var res = ctx.response()
           .putHeader("X-Content-Type-Options", "nosniff")
           .putHeader("X-Frame-Options", "SAMEORIGIN")
           .putHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+      if (path != null) {
+        if (path.startsWith("/assets/")) {
+          res.putHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (path.startsWith("/media/") || path.startsWith("/fonts/")) {
+          res.putHeader("Cache-Control", "public, max-age=604800");
+        } else if (path.equals("/") || path.equals("/index.html")) {
+          res.putHeader("Cache-Control", "no-cache");
+        }
+      }
       ctx.next();
     });
 

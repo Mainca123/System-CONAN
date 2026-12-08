@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { money } from "./api";
 import BookCover from "./BookCover";
-import BookPreviewModal from "./BookPreviewModal";
 import Icon from "./Icon";
 import { useResource } from "./useResource";
+
+const BookPreviewModal = lazy(() => import("./BookPreviewModal"));
 
 function searchable(value) {
   return value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
@@ -18,8 +19,19 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
   const setGenre = onGenreChange ?? setLocalGenre;
   const setQuery = onQueryChange ?? setLocalQuery;
   const search = searchable(activeQuery.trim());
-  const filtered = books.filter((book) =>
-    (!activeGenre || book.genre === activeGenre) && searchable(`${book.title} ${book.author}`).includes(search),
+  const genres = useMemo(
+    () => ["", ...new Set(books.map((book) => book.genre))],
+    [books],
+  );
+  const indexedBooks = useMemo(
+    () => books.map((book) => ({ book, text: searchable(`${book.title} ${book.author}`) })),
+    [books],
+  );
+  const filtered = useMemo(
+    () => indexedBooks
+      .filter(({ book, text }) => (!activeGenre || book.genre === activeGenre) && (!search || text.includes(search)))
+      .map(({ book }) => book),
+    [indexedBooks, activeGenre, search],
   );
   const featured = books[0];
 
@@ -27,7 +39,7 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
     <>
       <section className="hero" aria-labelledby="store-title">
         <div className="hero-visual" aria-hidden="true">
-          <img src="/media/conan-editorial-hero.webp" alt="" width="1536" height="1024" fetchPriority="high" />
+          <img src="/media/conan-editorial-hero.webp" alt="" width="1536" height="1024" fetchPriority="high" decoding="async" />
         </div>
         <div className="hero-copy">
           <h1 id="store-title">Một trang sách,<br /><em>một thế giới.</em></h1>
@@ -46,7 +58,7 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
         </div>
         {!!books.length && <div className="catalogue-toolbar">
           <div className="filters" role="group" aria-label="Lọc theo thể loại">
-            {["", ...new Set(books.map((book) => book.genre))].map((item) => (
+            {genres.map((item) => (
               <button key={item} className={activeGenre === item ? "active" : ""} aria-pressed={activeGenre === item} onClick={() => setGenre(item)}>
                 {item || "Tất cả"}
               </button>
@@ -189,15 +201,17 @@ export function BookDetail({ id, onAdd, onBuyNow, onShop }) {
         </div>
       )}
       {previewOpen && book && (
-        <BookPreviewModal
-          book={book}
-          selectedVariant={selected}
-          onClose={() => setPreviewOpen(false)}
-          onBuyNow={() => {
-            setPreviewOpen(false);
-            if (selected?.available) onBuyNow(book, selected, qty);
-          }}
-        />
+        <Suspense fallback={null}>
+          <BookPreviewModal
+            book={book}
+            selectedVariant={selected}
+            onClose={() => setPreviewOpen(false)}
+            onBuyNow={() => {
+              setPreviewOpen(false);
+              if (selected?.available) onBuyNow(book, selected, qty);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

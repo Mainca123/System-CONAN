@@ -25,7 +25,6 @@ import vn.conan.modules.auth.domain.UserEntity;
 import vn.conan.modules.auth.infrastructure.AuthUserMapper;
 import vn.conan.modules.auth.infrastructure.PasswordResetTokenRepository;
 import vn.conan.modules.auth.infrastructure.UserRepository;
-import vn.conan.modules.auth.infrastructure.UserSessionRepository;
 
 @ApplicationScoped
 public class AuthServiceImpl implements AuthService {
@@ -38,7 +37,6 @@ public class AuthServiceImpl implements AuthService {
 
   @Inject UserRepository users;
   @Inject UserSessionService sessions;
-  @Inject UserSessionRepository sessionRepo;
   @Inject PasswordResetTokenRepository resetTokens;
   @Inject AuthUserMapper mapper;
 
@@ -111,7 +109,7 @@ public class AuthServiceImpl implements AuthService {
         .orElseThrow(() -> new BusinessException(400, "Mã xác nhận không đúng hoặc đã hết hạn."));
     user.setPasswordHash(newHash);
     resetTokens.deleteByUserId(user.getId());
-    sessionRepo.deleteByUserId(user.getId());
+    sessions.revokeAllForUser(user.getId());
     LOG.infof("Password reset completed for user %s", user.getId());
     return new MessageResponse("Đã đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.");
   }
@@ -153,7 +151,7 @@ public class AuthServiceImpl implements AuthService {
           envPrefix + "_EMAIL already belongs to a non-" + role + " account");
     } else if (syncPassword) {
       existing.setPasswordHash(AuthAccountSupport.hashNewPassword(password));
-      sessionRepo.deleteByUserId(existing.getId());
+      sessions.revokeAllForUser(existing.getId());
       LOG.infof("Synchronized %s password from %s_PASSWORD for %s", role, envPrefix, email);
     }
   }

@@ -19,7 +19,6 @@ import vn.conan.modules.auth.domain.UserEntity;
 import vn.conan.modules.auth.infrastructure.AuthUserMapper;
 import vn.conan.modules.auth.infrastructure.PasswordResetTokenRepository;
 import vn.conan.modules.auth.infrastructure.UserRepository;
-import vn.conan.modules.auth.infrastructure.UserSessionRepository;
 
 /** Admin user management service for listing, creating, updating, and resetting user accounts. */
 @ApplicationScoped
@@ -28,18 +27,18 @@ public class AdminUserServiceImpl implements AdminUserService {
   private static final Set<String> ALLOWED_ROLES = Set.of("customer", "staff", "admin");
 
   private final UserRepository users;
-  private final UserSessionRepository sessionRepo;
+  private final UserSessionService sessions;
   private final PasswordResetTokenRepository resetTokens;
   private final AuthUserMapper mapper;
 
   @Inject
   public AdminUserServiceImpl(
       UserRepository users,
-      UserSessionRepository sessionRepo,
+      UserSessionService sessions,
       PasswordResetTokenRepository resetTokens,
       AuthUserMapper mapper) {
     this.users = users;
-    this.sessionRepo = sessionRepo;
+    this.sessions = sessions;
     this.resetTokens = resetTokens;
     this.mapper = mapper;
   }
@@ -102,7 +101,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     if (deactivated || roleChanged) {
-      sessionRepo.deleteByUserId(targetId);
+      sessions.revokeAllForUser(targetId);
     }
 
     LOG.infof(
@@ -121,7 +120,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     String newHash = AuthAccountSupport.hashNewPassword(request.newPassword());
 
     target.setPasswordHash(newHash);
-    sessionRepo.deleteByUserId(targetId);
+    sessions.revokeAllForUser(targetId);
     resetTokens.deleteByUserId(targetId);
     LOG.infof("Admin reset password for user %s", targetId);
     return new MessageResponse("Đã đặt lại mật khẩu cho người dùng thành công.");

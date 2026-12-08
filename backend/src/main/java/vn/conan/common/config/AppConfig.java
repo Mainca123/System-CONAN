@@ -32,6 +32,9 @@ public interface AppConfig {
 
     @WithDefault("24H")
     Duration sessionLifetime();
+
+    @WithDefault("45S")
+    Duration sessionCacheTtl();
   }
 
   interface RateLimit {

@@ -16,6 +16,7 @@ import java.util.UUID;
 import org.jboss.logging.Logger;
 import vn.conan.common.domain.BusinessException;
 import vn.conan.modules.address.application.AddressService;
+import vn.conan.modules.catalog.application.CatalogService;
 import vn.conan.modules.catalog.domain.SkuEntity;
 import vn.conan.modules.catalog.infrastructure.CatalogRepository;
 import vn.conan.modules.catalog.infrastructure.SkuRepository;
@@ -41,18 +42,21 @@ public class OrderServiceImpl implements OrderService {
   private final OrderMapper mapper;
   private final ObjectMapper json;
   private final AddressService addresses;
+  private final CatalogService catalog;
   private final MeterRegistry metrics;
 
   @Inject
   public OrderServiceImpl(
       OrderRepository orders, CatalogRepository books, SkuRepository inventory,
-      OrderMapper mapper, ObjectMapper json, AddressService addresses, MeterRegistry metrics) {
+      OrderMapper mapper, ObjectMapper json, AddressService addresses,
+      CatalogService catalog, MeterRegistry metrics) {
     this.orders = orders;
     this.books = books;
     this.inventory = inventory;
     this.mapper = mapper;
     this.json = json;
     this.addresses = addresses;
+    this.catalog = catalog;
     this.metrics = metrics;
   }
 
@@ -107,6 +111,7 @@ public class OrderServiceImpl implements OrderService {
     for (var line : lines) line.sku().sell(line.response().qty());
     var snapshot = lines.stream().map(LockedLine::response).toList();
     order.finish(OrderStatus.CONFIRMED, total, writeLines(snapshot));
+    catalog.evictCache();
     metrics.counter("conan_orders_total", "status", OrderStatus.CONFIRMED.name()).increment();
     LOG.infof("Order %s finished with status=%s payment=%s total=%d",
         order.getId(), OrderStatus.CONFIRMED, checkout.payment(), total);

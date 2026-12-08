@@ -4,10 +4,10 @@ import BookCover from "./BookCover";
 import Icon from "./Icon";
 import { PaymentQrCard } from "./Orders";
 import { api, money, saved, saveLocal, sessionVersion } from "./api";
+import { cartLimit, maxCartQuantity } from "./cartConstants";
 import { useResource } from "./useResource";
 
-export const cartLimit = 60;
-export const maxCartQuantity = 99;
+export { cartLimit, maxCartQuantity };
 const checkoutStorage = "conan-checkout";
 const emptyDraft = {};
 const paymentOptions = [

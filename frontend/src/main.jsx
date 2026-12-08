@@ -1,18 +1,22 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { advanceSession, api, currentUser, saved, saveLocal, sessionExpired } from "./api";
-import Account from "./Account";
-import Admin from "./Admin";
-import AssistantChat from "./AssistantChat";
-import AuthDialog from "./AuthDialog";
-import Bookstore from "./Bookstore";
-import Cart, { cartLimit, maxCartQuantity } from "./Cart";
+import { cartLimit, maxCartQuantity } from "./cartConstants";
 import HeaderSearch from "./HeaderSearch";
 import Icon from "./Icon";
-import Orders from "./Orders";
 import { BookDetail, Storefront } from "./Storefront";
 import { useResource } from "./useResource";
 import "./style.css";
+
+const Account = lazy(() => import("./Account"));
+const Admin = lazy(() => import("./Admin"));
+const AssistantChat = lazy(() => import("./AssistantChat"));
+const AuthDialog = lazy(() => import("./AuthDialog"));
+const Bookstore = lazy(() => import("./Bookstore"));
+const Cart = lazy(() => import("./Cart"));
+const Orders = lazy(() => import("./Orders"));
+
+const routeFallback = <p role="status" className="loading-state">Đang tải…</p>;
 
 const paths = {
   shop: "/",
@@ -68,10 +72,14 @@ function App() {
   const [chatMessages, setChatMessages] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGenre, setSelectedGenre] = useState("");
+  const [cartMounted, setCartMounted] = useState(() => readRoute().page === "cart");
   const activeUser = useRef(undefined);
   const completedOrders = useRef(new Set());
   const catalog = useResource("catalog");
   const { page, id } = route;
+  useEffect(() => {
+    if (page === "cart") setCartMounted(true);
+  }, [page]);
   const admin = user?.role === "admin";
   const staff = user?.role === "staff" || admin;
   const privatePage = page === "orders" || page === "account";
@@ -245,11 +253,19 @@ function App() {
   }
 
   if (page === "admin") {
-    return <Admin catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />;
+    return (
+      <Suspense fallback={routeFallback}>
+        <Admin catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />
+      </Suspense>
+    );
   }
 
   if (page === "bookstore") {
-    return <Bookstore catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />;
+    return (
+      <Suspense fallback={routeFallback}>
+        <Bookstore catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />
+      </Suspense>
+    );
   }
 
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
@@ -305,8 +321,12 @@ function App() {
           />
         </div>
         {page === "book" && <BookDetail key={id} id={id} onAdd={add} onBuyNow={(book, variant, qty) => { if (add(book, variant, qty)) go(paths.cart); }} onShop={() => go(paths.shop)} />}
-        <Cart key={cartVersion} active={page === "cart"} items={cart} books={catalog.data ?? []} setItems={setCart} user={user}
-          signIn={() => openAuth("login")} onShop={() => go(paths.shop)} onComplete={completed} />
+        {cartMounted && (
+          <Suspense fallback={page === "cart" ? routeFallback : null}>
+            <Cart key={cartVersion} active={page === "cart"} items={cart} books={catalog.data ?? []} setItems={setCart} user={user}
+              signIn={() => openAuth("login")} onShop={() => go(paths.shop)} onComplete={completed} />
+          </Suspense>
+        )}
         {privatePage && !user && (
           <section className="panel access-panel empty-state">
             <span className="surface-icon"><Icon name="user" size={24} /></span>
@@ -317,10 +337,18 @@ function App() {
             </>}
           </section>
         )}
-        {page === "orders" && user && <Orders key={user.id + "/" + (id ?? "history")} id={id}
-          initialOrder={placedOrder?.owner === user.id && placedOrder.order.id === id ? placedOrder.order : null}
-          onList={() => go(paths.orders)} onOpen={openOrder} onShop={() => go(paths.shop)} />}
-        {page === "account" && user && <Account key={user.id} user={user} />}
+        {page === "orders" && user && (
+          <Suspense fallback={routeFallback}>
+            <Orders key={user.id + "/" + (id ?? "history")} id={id}
+              initialOrder={placedOrder?.owner === user.id && placedOrder.order.id === id ? placedOrder.order : null}
+              onList={() => go(paths.orders)} onOpen={openOrder} onShop={() => go(paths.shop)} />
+          </Suspense>
+        )}
+        {page === "account" && user && (
+          <Suspense fallback={routeFallback}>
+            <Account key={user.id} user={user} />
+          </Suspense>
+        )}
         {page === "missing" && <section className="panel access-panel empty-state">
           <span className="surface-icon"><Icon name="search" size={24} /></span>
           <h1>Không tìm thấy trang</h1>
@@ -338,21 +366,27 @@ function App() {
         <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
       </button>
       {chat && (
-        <AssistantChat
-          close={() => setChat(false)}
-          messages={chatMessages}
-          setMessages={setChatMessages}
-          onActions={runAssistantActions}
-          onOpenCart={() => go(paths.cart)}
-        />
+        <Suspense fallback={null}>
+          <AssistantChat
+            close={() => setChat(false)}
+            messages={chatMessages}
+            setMessages={setChatMessages}
+            onActions={runAssistantActions}
+            onOpenCart={() => go(paths.cart)}
+          />
+        </Suspense>
       )}
-      {authMode && <AuthDialog key={authMode} mode={authMode} message={authMessage} onClose={() => setAuthMode(null)}
-        onSwitch={setAuthMode} onSuccess={(nextUser) => {
-          changeSession(nextUser);
-          setAuthMode(null);
-          if (nextUser?.role === "admin") go(paths.admin);
-          else if (nextUser?.role === "staff") go(paths.bookstore);
-        }} />}
+      {authMode && (
+        <Suspense fallback={null}>
+          <AuthDialog key={authMode} mode={authMode} message={authMessage} onClose={() => setAuthMode(null)}
+            onSwitch={setAuthMode} onSuccess={(nextUser) => {
+              changeSession(nextUser);
+              setAuthMode(null);
+              if (nextUser?.role === "admin") go(paths.admin);
+              else if (nextUser?.role === "staff") go(paths.bookstore);
+            }} />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -22,4 +22,6 @@ public interface CatalogService {
   BookDetailResponse addVariant(int id, VariantRequest request);
 
   StockResponse adjustStock(int id, StockAdjustmentRequest request);
+
+  void evictCache();
 }

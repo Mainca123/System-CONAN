@@ -11,6 +11,12 @@ export function useResource(path, interval = 0, scope = null) {
     let active = true;
     let timer;
 
+    function scheduleNext() {
+      if (!active || !interval) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      timer = setTimeout(load, interval);
+    }
+
     async function load() {
       try {
         const data = await api(path);
@@ -21,14 +27,26 @@ export function useResource(path, interval = 0, scope = null) {
           data: previous?.path === path && previous.scope === scope ? previous.data : undefined,
         }));
       } finally {
-        if (active && interval) timer = setTimeout(load, interval);
+        scheduleNext();
       }
     }
 
+    function onVisibilityChange() {
+      if (!active || !interval) return;
+      clearTimeout(timer);
+      if (!document.hidden) load();
+    }
+
+    if (interval && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
     load();
     return () => {
       active = false;
       clearTimeout(timer);
+      if (interval && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [path, scope, attempt, interval]);
 
