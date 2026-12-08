@@ -114,20 +114,14 @@ export function BookDetail({ id, onAdd, onBuyNow, onShop }) {
       {book && (
         <div className="detail">
           <div className="detail-media">
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label={`Đọc thử 5 trang đầu của ${book.title}`}
+            <button
+              type="button"
+              className="detail-cover-button"
               onClick={() => setPreviewOpen(true)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  setPreviewOpen(true);
-                }
-              }}
+              aria-label={`Đọc thử 5 trang đầu của ${book.title}`}
             >
               <BookCover book={book} size="detail" />
-            </div>
+            </button>
             <button type="button" className="preview-trigger" onClick={() => setPreviewOpen(true)}>
               <Icon name="book" size={18} /> Đọc thử 5 trang đầu
             </button>
