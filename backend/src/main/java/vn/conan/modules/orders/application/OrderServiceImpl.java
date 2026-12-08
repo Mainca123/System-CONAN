@@ -59,13 +59,19 @@ public class OrderServiceImpl implements OrderService {
   @Override
   @Transactional
   public OrderResponse place(String owner, String key, CheckoutRequest request) {
-    if (key == null || key.isBlank() || key.length() > 80 || request == null) {
-      throw new BusinessException(400, "Thiếu mã yêu cầu hoặc nội dung đơn");
+    if (request == null) {
+      throw new BusinessException(400, "Vui lòng nhập thông tin đơn hàng.");
+    }
+    if (owner == null || owner.isBlank() || owner.length() > 255) {
+      throw new BusinessException(401, "Phiên đăng nhập không hợp lệ.");
+    }
+    key = key == null ? "" : key.strip();
+    if (key.isEmpty() || key.length() > 80) {
+      throw new BusinessException(400, "Idempotency-Key là bắt buộc và tối đa 80 ký tự.");
     }
     Checkout checkout;
     try {
-      String address = request.addressDetails() == null
-          ? request.address() : addresses.resolve(request.addressDetails()).formatted();
+      String address = resolveAddress(request);
       checkout = mapper.toCommand(request, address).validated();
     } catch (IllegalArgumentException e) {
       throw new BusinessException(400, e.getMessage());
@@ -83,7 +89,7 @@ public class OrderServiceImpl implements OrderService {
 
     // All inventory mutations lock books before SKUs, independently of SKU numbering.
     var skuIds = checkout.items().stream().map(Checkout.Line::sku).toList();
-    for (int bookId : inventory.bookIdsForSkus(skuIds)) {
+    for (int bookId : inventory.bookIdsForSkus(skuIds).stream().distinct().sorted().toList()) {
       if (books.lockActive(bookId).isEmpty()) return outOfStock(order, requestedLines);
     }
 
@@ -98,16 +104,32 @@ public class OrderServiceImpl implements OrderService {
       lines.add(new LockedLine(sku, mapper.toLine(sku, line.qty())));
     }
 
-    boolean paid = !"SIM_FAIL".equals(checkout.payment());
-    if (paid) {
-      for (var line : lines) line.sku().sell(line.response().qty());
-    }
+    for (var line : lines) line.sku().sell(line.response().qty());
     var snapshot = lines.stream().map(LockedLine::response).toList();
-    OrderStatus finalStatus = paid ? OrderStatus.CONFIRMED : OrderStatus.PAYMENT_FAILED;
-    order.finish(finalStatus, total, writeLines(snapshot));
-    metrics.counter("conan_orders_total", "status", finalStatus.name()).increment();
-    LOG.infof("Order %s finished with status=%s total=%d", order.getId(), finalStatus, total);
+    order.finish(OrderStatus.CONFIRMED, total, writeLines(snapshot));
+    metrics.counter("conan_orders_total", "status", OrderStatus.CONFIRMED.name()).increment();
+    LOG.infof("Order %s finished with status=%s payment=%s total=%d",
+        order.getId(), OrderStatus.CONFIRMED, checkout.payment(), total);
     return mapper.toResponse(order, snapshot);
+  }
+
+  private String resolveAddress(CheckoutRequest request) {
+    var details = request.addressDetails();
+    if (details == null) return request.address();
+
+    boolean completeDetails = hasText(details.provinceCode())
+        && hasText(details.wardCode())
+        && hasText(details.detail());
+    if (completeDetails || !hasText(request.address())) {
+      return addresses.resolve(details).formatted();
+    }
+    // Older clients and saved profiles can send both shapes; partial structured data
+    // must not erase a usable legacy address.
+    return request.address();
+  }
+
+  private static boolean hasText(String value) {
+    return value != null && !value.isBlank();
   }
 
   @Override

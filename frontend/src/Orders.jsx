@@ -1,16 +1,126 @@
-import React from "react";
+import React, { useRef, useState } from "react";
+import QRCode from "qrcode";
 import { money, status } from "./api";
 import { useResource } from "./useResource";
 import Icon from "./Icon";
 
 const payments = {
-  COD: "Khi nhận hàng (COD)",
-  SIM_OK: "Thanh toán mô phỏng",
-  SIM_FAIL: "Thanh toán mô phỏng",
+  COD: "Thanh toán khi nhận hàng (COD)",
+  ONLINE: "Chuyển khoản trực tuyến (QR)",
 };
 
 const orderDate = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" });
 const steps = ["CONFIRMED", "SHIPPED", "DELIVERED"];
+
+const transferAccount = {
+  bank: "MB Bank",
+  bankId: "MB",
+  bin: "970422",
+  number: "0388886868",
+  name: "NHA SACH CONAN",
+};
+
+function vietQrPayload(amount, transferCode) {
+  // VietQR uses EMV tag-length-value fields and a CRC-16/CCITT-FALSE checksum.
+  const field = (tag, value) => tag + String(value.length).padStart(2, "0") + value;
+  const bankAccount = field("00", transferAccount.bin) + field("01", transferAccount.number);
+  const beneficiary = field("00", "A000000727") + field("01", bankAccount) + field("02", "QRIBFTTA");
+  const payload = field("00", "01") + field("01", "12") + field("38", beneficiary)
+    + field("53", "704") + field("54", String(amount)) + field("58", "VN")
+    + field("62", field("08", transferCode)) + "6304";
+  let crc = 0xffff;
+  for (const byte of new TextEncoder().encode(payload)) {
+    crc ^= byte << 8;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
+    }
+  }
+  return payload + crc.toString(16).padStart(4, "0").toUpperCase();
+}
+
+function OfflinePaymentQr({ amount, transferCode }) {
+  const { size, data } = QRCode.create(vietQrPayload(amount, transferCode), { errorCorrectionLevel: "M" }).modules;
+  const quietZone = 4;
+  const dimension = size + 2 * quietZone;
+  const path = [];
+  for (let index = 0; index < data.length; index += 1) {
+    if (!data[index]) continue;
+    const x = index % size + quietZone;
+    const y = Math.floor(index / size) + quietZone;
+    path.push(`M${x} ${y}h1v1h-1z`);
+  }
+  return (
+    <svg viewBox={`0 0 ${dimension} ${dimension}`} role="img" aria-label="Mã QR chuyển khoản"
+      shapeRendering="crispEdges">
+      <rect width={dimension} height={dimension} fill="white" />
+      <path d={path.join("")} fill="black" />
+    </svg>
+  );
+}
+
+function PaymentQrImage({ src, amount, transferCode }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className="payment-qr-image">
+      {!loaded && <OfflinePaymentQr amount={amount} transferCode={transferCode} />}
+      <img hidden={!loaded} src={src} width="540" height="640" alt="Mã QR chuyển khoản"
+        referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => setLoaded(false)} />
+    </div>
+  );
+}
+
+function PaymentQrCard({ order }) {
+  const [copied, setCopied] = useState("");
+  const codeRef = useRef(null);
+  const transferCode = `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
+  const canPay = Number.isSafeInteger(order.total) && order.total > 0
+    && !["OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status);
+  const { bank, bankId, number, name } = transferAccount;
+  const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${order.total}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(transferCode);
+      setCopied("Đã sao chép nội dung chuyển khoản.");
+    } catch {
+      const selection = window.getSelection();
+      if (!codeRef.current || !selection) return;
+      const range = document.createRange();
+      range.selectNodeContents(codeRef.current);
+      selection.removeAllRanges();
+      selection.addRange(range);
+
+      let copiedCode = false;
+      try {
+        copiedCode = document.execCommand("copy");
+      } catch {
+        // Keep the text selected so it can be copied manually.
+      }
+      if (copiedCode) selection.removeAllRanges();
+      setCopied(copiedCode ? "Đã sao chép nội dung chuyển khoản." : "Nội dung đã được chọn. Hãy sao chép thủ công.");
+    }
+  }
+
+  return (
+    <section className="payment-qr-card" aria-labelledby="payment-qr-title">
+      {canPay && <PaymentQrImage key={src} src={src} amount={order.total} transferCode={transferCode} />}
+      <div className="payment-qr-details">
+        <h2 id="payment-qr-title">Thanh toán qua mã QR</h2>
+        {!canPay && <p>Đơn hàng hiện không thể thanh toán qua mã QR.</p>}
+        <dl>
+          <div><dt>Ngân hàng</dt><dd>{bank}</dd></div>
+          <div><dt>Chủ tài khoản</dt><dd>{name}</dd></div>
+          <div><dt>Số tiền</dt><dd className="payment-qr-amount">{money(order.total)}</dd></div>
+          <div><dt>Nội dung chuyển khoản</dt><dd><code ref={codeRef}>{transferCode}</code></dd></div>
+        </dl>
+        {canPay && <>
+          <button type="button" onClick={copyCode}>Sao chép nội dung</button>
+          <p className="payment-qr-feedback" role="status">{copied}</p>
+        </>}
+      </div>
+    </section>
+  );
+}
 
 export function OrderLines({ items }) {
   return (
@@ -39,7 +149,7 @@ export function OrderMetadata({ order }) {
       <div><dt>Người nhận</dt><dd>{order.recipient}</dd></div>
       <div><dt>Điện thoại</dt><dd>{order.phone}</dd></div>
       <div><dt>Địa chỉ giao hàng</dt><dd>{order.address}</dd></div>
-      <div><dt>Thanh toán</dt><dd>{payments[order.payment] ?? order.payment}</dd></div>
+      <div><dt>Thanh toán</dt><dd>{payments[order.payment] ?? "Phương thức thanh toán cũ"}</dd></div>
     </dl>
   );
 }
@@ -61,21 +171,22 @@ function OrderProgress({ value }) {
   );
 }
 
-export default function Orders({ id, onList, onOpen, onShop }) {
+export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
   const { data, error, loading, reload } = useResource(id ? `orders/${encodeURIComponent(id)}` : "orders", 12000);
-  const rows = id ? (data ? [data] : []) : data ?? [];
+  const order = data ?? ([403, 404].includes(error?.status) ? null : initialOrder);
+  const rows = id ? (order ? [order] : []) : data ?? [];
   return (
     <section className="orders-page">
       {id && <button className="back" onClick={onList}><Icon name="back" size={17} /> Đơn hàng của tôi</button>}
       <div className="page-heading heading">
         <h1>{id ? "Chi tiết đơn hàng" : "Đơn hàng của tôi"}</h1>
-        {data && <button onClick={reload} disabled={loading}><Icon name="refresh" size={17} /> Làm mới</button>}
+        {(data || order) && <button onClick={reload} disabled={loading}><Icon name="refresh" size={17} /> Làm mới</button>}
       </div>
       {error && <p role="alert" className="alert">
         {error.status === 404 ? "Không tìm thấy đơn hàng này." : error.message}{" "}
         <button onClick={reload}>Thử lại</button>
       </p>}
-      {loading && !data && <p role="status" className="loading-state">Đang tải đơn hàng…</p>}
+      {loading && !data && !order && <p role="status" className="loading-state">Đang tải đơn hàng…</p>}
       {!id && data?.length === 0 && <div className="panel empty-state">
         <span className="surface-icon"><Icon name="box" size={28} /></span>
         <h2>Bạn chưa có đơn hàng</h2>
@@ -99,6 +210,7 @@ export default function Orders({ id, onList, onOpen, onShop }) {
               Xem chi tiết <Icon name="arrow" size={16} />
             </button>}
           </div>
+          {id && order.payment === "ONLINE" && <PaymentQrCard order={order} />}
         </article>
       ))}
     </section>

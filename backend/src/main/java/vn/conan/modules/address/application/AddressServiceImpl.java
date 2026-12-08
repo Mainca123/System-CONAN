@@ -1,7 +1,5 @@
 package vn.conan.modules.address.application;
 
-import static vn.conan.common.domain.Validation.required;
-
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.ArrayList;
@@ -39,10 +37,14 @@ public class AddressServiceImpl implements AddressService {
 
   @Override
   public ResolvedAddress resolve(AddressDetails details) {
-    var province = directory.province(details.provinceCode());
+    if (details == null) throw new BusinessException(400, "Vui lòng nhập địa chỉ giao hàng.");
+
+    String provinceCode = clean(details.provinceCode());
+    String wardCode = clean(details.wardCode());
+    var province = directory.province(provinceCode);
     if (province == null) throw new BusinessException(400, "Hãy chọn tỉnh hoặc thành phố.");
 
-    var ward = directory.ward(details.wardCode());
+    var ward = directory.ward(wardCode);
     if (ward == null || !province.code().equals(ward.provinceCode())) {
       throw new BusinessException(400, "Hãy chọn xã, phường hoặc đặc khu thuộc tỉnh/thành đã chọn.");
     }
@@ -50,7 +52,11 @@ public class AddressServiceImpl implements AddressService {
     if (locality.length() > 80) {
       throw new BusinessException(400, "Tên thôn hoặc tổ dân phố tối đa 80 ký tự.");
     }
-    String detail = required(details.detail(), 150);
+    String detail = clean(details.detail());
+    if (detail.isEmpty()) throw new BusinessException(400, "Vui lòng nhập địa chỉ chi tiết.");
+    if (detail.length() > 150) {
+      throw new BusinessException(400, "Địa chỉ chi tiết tối đa 150 ký tự.");
+    }
     var parts = new ArrayList<String>();
     parts.add(detail);
     if (!locality.isEmpty()) parts.add(locality);
@@ -60,5 +66,9 @@ public class AddressServiceImpl implements AddressService {
       throw new BusinessException(400, "Địa chỉ giao hàng tối đa 300 ký tự.");
     }
     return new ResolvedAddress(new AddressDetails(province.code(), ward.code(), locality, detail), formatted);
+  }
+
+  private static String clean(String value) {
+    return value == null ? "" : value.strip();
   }
 }

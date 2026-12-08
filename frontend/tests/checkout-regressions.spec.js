@@ -20,7 +20,7 @@ test("Đăng ký và đăng xuất ngay trên trang nhà sách", async ({ page }
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
-test("Giỏ khách và dữ liệu giao hàng được giữ khi đăng nhập và thanh toán thất bại", async ({ page }) => {
+test("Giỏ khách và dữ liệu giao hàng được giữ khi đăng nhập lại và đơn hết hàng", async ({ page }) => {
   let sendProfile;
   const profileGate = new Promise((resolve) => { sendProfile = resolve; });
   await page.route("**/api/accounts/me", async (route) => {
@@ -46,26 +46,27 @@ test("Giỏ khách và dữ liệu giao hàng được giữ khi đăng nhập v
   await expect(page.getByLabel("Địa chỉ đã lưu")).toHaveValue("Địa chỉ có sẵn");
   await expect(page.getByLabel("Người nhận")).toHaveValue("Người nhận đã nhập");
   await page.getByLabel("Điện thoại").fill("0900000000");
-  await page.getByLabel("Thanh toán").selectOption("SIM_FAIL");
+  const online = page.getByRole("radio", { name: "Thanh toán trực tuyến (Mã QR chuyển khoản)", exact: true });
+  await online.check();
   await page.getByRole("button", { name: "Khám phá", exact: true }).click();
   await page.goBack();
   await expect(page.getByLabel("Người nhận")).toHaveValue("Người nhận đã nhập");
-  await expect(page.getByLabel("Thanh toán")).toHaveValue("SIM_FAIL");
+  await expect(online).toBeChecked();
   const keys = [];
   await page.route("**/api/orders", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     keys.push(route.request().headers()["idempotency-key"]);
     if (keys.length === 1) return route.fulfill({ status: 401 });
-    return route.continue();
+    return route.fulfill({ json: { status: "OUT_OF_STOCK" } });
   });
   await page.getByRole("button", { name: "Đặt hàng", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Phiên đăng nhập đã hết hạn");
   await submitLogin(page, "reader");
   await expect(page.getByLabel("Người nhận")).toHaveValue("Người nhận đã nhập");
   await expect(page.getByLabel("Điện thoại")).toHaveValue("0900000000");
-  await expect(page.getByLabel("Thanh toán")).toHaveValue("SIM_FAIL");
+  await expect(online).toBeChecked();
   await page.getByRole("button", { name: "Đặt hàng", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Thanh toán thất bại");
+  await expect(page.getByRole("alert")).toContainText("không đủ hàng");
   await expect(page.getByLabel("Số lượng")).toHaveValue("1");
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0]]);

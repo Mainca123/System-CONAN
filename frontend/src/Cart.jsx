@@ -1,13 +1,27 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import AddressFields, { addressDraft, addressPayload } from "./AddressFields";
 import BookCover from "./BookCover";
 import Icon from "./Icon";
-import { api, money, saved } from "./api";
+import { api, money, saved, saveLocal, sessionVersion } from "./api";
 import { useResource } from "./useResource";
 
 export const cartLimit = 60;
+export const maxCartQuantity = 99;
 const checkoutStorage = "conan-checkout";
 const emptyDraft = {};
+const paymentOptions = [
+  {
+    value: "COD",
+    label: "Thanh toán khi nhận hàng (COD)",
+    help: "Đặt hàng ngay, thanh toán tiền mặt khi nhận sách.",
+  },
+  {
+    value: "ONLINE",
+    label: "Thanh toán trực tuyến (Mã QR chuyển khoản)",
+    help: "Hệ thống tạo mã QR chuyển khoản kèm số tiền và nội dung đơn ngay sau khi đặt.",
+  },
+];
+const outOfStock = "Một số tập không đủ hàng. Hãy cập nhật tồn kho, giảm số lượng hoặc xóa tập đã hết rồi thử lại.";
 
 function toHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -15,32 +29,84 @@ function toHex(bytes) {
 
 async function checkoutSignature(fingerprint) {
   if (!crypto.subtle) return null;
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
-  return toHex(new Uint8Array(hash));
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fingerprint));
+    return toHex(new Uint8Array(hash));
+  } catch {
+    return null;
+  }
+}
+
+function useCartStock(bookIds, active, revision) {
+  const [stock, setStock] = useState(new Map());
+
+  useEffect(() => {
+    if (!active || !bookIds) return;
+    let current = true;
+    for (const id of bookIds.split(",")) {
+      function update(variants) {
+        if (current) setStock((previous) => new Map(previous).set(Number(id), variants));
+      }
+      api(`catalog/${id}`).then(
+        (book) => { if (Array.isArray(book?.variants)) update(book.variants); },
+        (error) => { if (error.status === 404) update([]); },
+      );
+    }
+    return () => { current = false; };
+  }, [active, bookIds, revision]);
+
+  return stock;
 }
 
 export default function Cart({ active, items, books, setItems, user, signIn, onComplete, onShop }) {
   const { data: profile, error: profileError, reload: reloadProfile } = useResource(
-    active && user ? "accounts/me" : null, 0, user?.id,
+    active && user && items.length ? "accounts/me" : null, 0, user?.id,
   );
   const [draft, setDraft] = useState(null);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [stockRevision, setStockRevision] = useState(0);
   const submitting = useRef(false);
   const lastAttempt = useRef(null);
   const shipping = draft?.owner === user?.id ? draft?.fields ?? emptyDraft : emptyDraft;
   const address = shipping.address ?? addressDraft(profile);
-  const total = items.reduce((sum, item) => sum + item.qty * item.price, 0);
+  const recipient = shipping.recipient ?? profile?.displayName ?? user?.displayName ?? "";
+  const phone = shipping.phone ?? profile?.phone ?? "";
+  const payment = shipping.payment ?? "COD";
+  const error = failure?.owner === user?.id ? failure?.message : "";
+  const cartBooks = items.map((item) =>
+    books.find((book) => item.bookId ? book.id === item.bookId : book.title === item.title) ?? item,
+  );
+  const bookIds = [...new Set(items.map((item, index) => item.bookId ?? cartBooks[index].id).filter((id) => Number.isSafeInteger(id) && id > 0))]
+    .sort().join(",");
+  const stock = useCartStock(bookIds, active, stockRevision);
+  const lines = items.map((item, index) => {
+    const book = cartBooks[index];
+    const variants = stock.get(item.bookId ?? book.id);
+    const variant = variants?.find(({ id }) => id === item.sku);
+    const available = variants ? variant?.available ?? 0 : item.available;
+    const max = Number.isFinite(available) ? Math.min(maxCartQuantity, Math.max(0, available)) : maxCartQuantity;
+    return { item, book, max, price: variant?.price ?? item.price };
+  });
+  const total = lines.reduce((sum, { item, price }) => sum + item.qty * price, 0);
+  const shortage = lines.some(({ item, max }) => item.qty > max);
+
+  function showError(message) {
+    setFailure({ owner: user.id, message });
+  }
 
   function edit(name, value) {
+    setFailure(null);
     setDraft((previous) => ({
       owner: user.id,
       fields: { ...(previous?.owner === user.id ? previous.fields : {}), [name]: value },
     }));
   }
 
-  function changeQuantity(item, value) {
-    const qty = Math.max(1, Math.min(Math.trunc(Number(value)) || 1, 99, item.available));
+  function changeQuantity(item, value, max) {
+    if (!max) return;
+    setFailure(null);
+    const qty = Math.max(1, Math.min(Math.trunc(Number(value)) || 1, max));
     setItems((previous) => previous.map((line) => line.sku === item.sku ? { ...line, qty } : line));
   }
 
@@ -52,46 +118,73 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
       return;
     }
 
-    setError("");
-    if (items.length > cartLimit) {
-      setError(`Một đơn hàng có tối đa ${cartLimit} tập và phiên bản khác nhau.`);
-      return;
-    }
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    const payload = {
-      ...data,
-      ...addressPayload(address),
-      items: items.map(({ sku, qty }) => ({ sku, qty })),
-    };
+    const contact = new FormData(event.currentTarget);
+    setFailure(null);
     submitting.current = true;
     setBusy(true);
+    const storageKey = `${checkoutStorage}:${user.id}`;
+    const session = sessionVersion();
+    let key;
+    function clearAttempt() {
+      if (lastAttempt.current?.key === key) lastAttempt.current = null;
+      if (saved(storageKey, {})?.key === key) saveLocal(storageKey);
+    }
     try {
-      const storageKey = `${checkoutStorage}:${user.id}`;
+      if (items.length > cartLimit) {
+        throw new Error(`Một đơn hàng có tối đa ${cartLimit} tập và phiên bản khác nhau.`);
+      }
+      const cleanRecipient = String(contact.get("recipient") ?? recipient).trim();
+      const cleanPhone = String(contact.get("phone") ?? phone).trim();
+      if (!cleanRecipient || cleanRecipient.length > 100) {
+        throw new Error("Nhập tên người nhận, tối đa 100 ký tự.");
+      }
+      if (!/^[+0-9 ()-]{8,18}$/.test(cleanPhone) || cleanPhone.replace(/\D/g, "").length < 8) {
+        throw new Error("Nhập số điện thoại hợp lệ có ít nhất 8 chữ số.");
+      }
+      const payload = {
+        recipient: cleanRecipient,
+        phone: cleanPhone,
+        payment,
+        ...addressPayload(address, true),
+        items: items.map(({ sku, qty }) => ({ sku, qty })).sort((a, b) => a.sku - b.sku),
+      };
+
       const fingerprint = JSON.stringify([user.id, payload]);
       const signature = await checkoutSignature(fingerprint);
+      if (session !== sessionVersion()) return;
       const stored = saved(storageKey, {});
       const legacy = saved(checkoutStorage, {});
-      const key = (lastAttempt.current?.fingerprint === fingerprint && lastAttempt.current.key)
+      key = (lastAttempt.current?.fingerprint === fingerprint && lastAttempt.current.key)
         || (signature && stored.signature === signature && stored.key)
-        || (legacy.fingerprint === fingerprint && legacy.key)
-        || toHex(crypto.getRandomValues(new Uint8Array(16)));
+        || (legacy.fingerprint === fingerprint && legacy.key);
+      // A retry may be replaying an order that already used the last units in stock.
+      if (!key && shortage) throw new Error(outOfStock);
+      key ||= toHex(crypto.getRandomValues(new Uint8Array(16)));
       lastAttempt.current = { fingerprint, key };
-      if (signature) localStorage.setItem(storageKey, JSON.stringify({ signature, key }));
-      if (legacy.fingerprint === fingerprint) localStorage.removeItem(checkoutStorage);
+      if (signature) saveLocal(storageKey, { signature, key });
+      if (legacy.fingerprint === fingerprint) saveLocal(checkoutStorage);
 
       const order = await api("orders", "POST", payload, { "Idempotency-Key": key });
-      lastAttempt.current = null;
-      if (saved(storageKey, {}).key === key) localStorage.removeItem(storageKey);
-      if (order.status === "OUT_OF_STOCK" || order.status === "PAYMENT_FAILED") {
-        setError(order.status === "PAYMENT_FAILED"
-          ? "Thanh toán thất bại. Bạn có thể đổi phương thức và thử lại."
-          : "Một số tập đã hết hàng. Hãy giảm số lượng hoặc bỏ tập đã hết rồi đặt lại.");
+      if (order?.status === "OUT_OF_STOCK") {
+        clearAttempt();
+        setStockRevision((value) => value + 1);
+        showError(outOfStock);
         return;
       }
+      if (["PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order?.status)) {
+        clearAttempt();
+        showError("Đơn hàng chưa được xác nhận. Vui lòng thử lại.");
+        return;
+      }
+      if (typeof order?.id !== "string" || !order.id || !Array.isArray(order.items) || (order.owner && order.owner !== user.id)) {
+        throw new Error("Chưa nhận được thông tin đơn hàng. Vui lòng thử lại.");
+      }
+      clearAttempt();
       setDraft((current) => current?.owner === user.id ? null : current);
-      onComplete(order);
+      onComplete(order, user.id);
     } catch (e) {
-      if (e.status !== 401) setError(e.message);
+      if (e.status === 409 && key) clearAttempt();
+      if (e.status !== 401) showError(e.message);
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -112,30 +205,37 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
         <div className="checkout-layout">
           <section className="panel cart-items" aria-label="Sản phẩm trong giỏ">
             <h2>Sản phẩm</h2>
-            {items.map((item) => {
-              const book = books.find((entry) => item.bookId ? entry.id === item.bookId : entry.title === item.title) ?? item;
-              return (
-                <div className="cart-line" key={item.sku}>
-                  <BookCover book={book} size="mini" />
-                  <div className="cart-line-info">
-                    <strong>{item.title}</strong>
-                    <p>Tập {item.volume} · {item.edition}</p>
-                    <span>{money(item.price)}</span>
-                  </div>
-                  <div className="cart-line-actions">
-                    <label>
-                      Số lượng
-                      <input type="number" min="1" max={Math.min(99, item.available)} value={item.qty}
-                        disabled={busy} onChange={(event) => changeQuantity(item, event.target.value)} />
-                    </label>
-                    <button className="icon-button remove-item" aria-label={`Xóa ${item.title}`} disabled={busy}
-                      onClick={() => setItems((previous) => previous.filter((line) => line.sku !== item.sku))}>
-                      <Icon name="trash" size={18} />
-                    </button>
-                  </div>
+            {lines.map(({ item, book, max, price }) => (
+              <div className="cart-line" key={item.sku}>
+                <BookCover book={book} size="mini" />
+                <div className="cart-line-info">
+                  <strong>{item.title}</strong>
+                  <p>Tập {item.volume} · {item.edition}</p>
+                  <span>{money(price)}</span>
+                  {item.qty > max && <p className="cart-stock-note">
+                    {max ? `Chỉ còn ${max} cuốn có thể đặt.` : "Tập này đã hết hàng."}
+                  </p>}
                 </div>
-              );
-            })}
+                <div className="cart-line-actions">
+                  <label>
+                    Số lượng
+                    <input type="number" min="1" max={Math.max(1, max)} value={item.qty}
+                      disabled={busy || !max} onChange={(event) => changeQuantity(item, event.target.value, max)} />
+                  </label>
+                  <button className="icon-button remove-item" aria-label={`Xóa ${item.title}`} disabled={busy}
+                    onClick={() => {
+                      setFailure(null);
+                      setItems((previous) => previous.filter((line) => line.sku !== item.sku));
+                    }}>
+                    <Icon name="trash" size={18} />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {(shortage || error === outOfStock) && <button type="button" className="stock-refresh" disabled={busy}
+              onClick={() => setStockRevision((value) => value + 1)}>
+              <Icon name="refresh" size={17} /> Cập nhật tồn kho
+            </button>}
             <div className="checkout-total">
               <span>Tạm tính</span><strong>{money(total)}</strong>
             </div>
@@ -153,27 +253,29 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
                   <div className="contact-fields">
                     <label>
                       Người nhận
-                      <input name="recipient" value={shipping.recipient ?? profile?.displayName ?? ""}
-                        onChange={(event) => edit("recipient", event.target.value)} required maxLength="100" autoComplete="shipping name" />
+                      <input name="recipient" value={recipient} onChange={(event) => edit("recipient", event.target.value)}
+                        required maxLength="100" autoComplete="shipping name" />
                     </label>
                     <label>
                       Điện thoại
-                      <input name="phone" type="tel" value={shipping.phone ?? profile?.phone ?? ""}
-                        onChange={(event) => edit("phone", event.target.value)} required minLength="8" maxLength="18" autoComplete="shipping tel" />
+                      <input name="phone" type="tel" value={phone} onChange={(event) => edit("phone", event.target.value)}
+                        required maxLength="18" autoComplete="shipping tel" />
                     </label>
                   </div>
                   <AddressFields value={address} required onChange={(value) => edit("address", value)} />
-                  {shipping.address && profile?.address && (
+                  {shipping.address && (profile?.address || profile?.addressDetails) && (
                     <button type="button" onClick={() => edit("address", undefined)}>Dùng địa chỉ trong hồ sơ</button>
                   )}
-                  <label className="payment-field">
-                    Thanh toán
-                    <select name="payment" value={shipping.payment ?? "COD"} onChange={(event) => edit("payment", event.target.value)}>
-                      <option value="COD">Khi nhận hàng (COD)</option>
-                      <option value="SIM_OK">Mô phỏng thành công</option>
-                      <option value="SIM_FAIL">Mô phỏng thất bại</option>
-                    </select>
-                  </label>
+                  <fieldset className="payment-options">
+                    <legend>Thanh toán</legend>
+                    {paymentOptions.map(({ value, label, help }) => (
+                      <label key={value} className="payment-option">
+                        <input type="radio" name="payment" value={value} checked={payment === value}
+                          aria-labelledby={`payment-label-${value}`} aria-describedby={`payment-help-${value}`} onChange={() => edit("payment", value)} />
+                        <span><span id={`payment-label-${value}`}>{label}</span><small id={`payment-help-${value}`}>{help}</small></span>
+                      </label>
+                    ))}
+                  </fieldset>
                 </>
               )}
               <button className="primary checkout-submit" disabled={busy}>

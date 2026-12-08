@@ -38,7 +38,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
   expect(newOrder.address).toBe("Địa chỉ kiểm thử, Tổ dân phố 1, Phường Ba Đình, Thành phố Hà Nội");
   await expect(page).toHaveURL(new RegExp(`/don-hang/${newOrder.id}$`));
   await expect(page.getByText(newOrder.address, { exact: true })).toBeVisible();
-  await expect(page.getByText("Khi nhận hàng (COD)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Thanh toán khi nhận hàng (COD)", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Chi tiết đơn hàng" })).toBeVisible();
   await page.getByRole("button", { name: "Đơn hàng của tôi" }).click();
@@ -92,7 +92,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
       recipient: "Test",
       phone: "0900000000",
       address: "Demo",
-      payment: "SIM_FAIL",
+      payment: "COD",
     };
     const buy = (token, key, x) =>
       call("orders", "POST", token, x, { "Idempotency-Key": key });
@@ -107,26 +107,13 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
         )
         .toBe(true);
     }
-    const key = crypto.randomUUID();
-    const first = await (await buy(reader, key, payload)).json();
-    expect((await (await buy(reader, key, payload)).json()).id).toBe(first.id);
-    expect(
-      (await buy(reader, key, { ...payload, address: "Khác" })).status(),
-    ).toBe(409);
-    await orderState(first.id, reader, ["PAYMENT_FAILED"]);
-    expect((await call("orders/" + first.id, "GET", other)).status()).toBe(404);
     const placed = await Promise.all(
-      [reader, other].map(async (token) => ({
-        token,
-        id: (
-          await (
-            await buy(token, crypto.randomUUID(), {
-              ...payload,
-              payment: "COD",
-            })
-          ).json()
-        ).id,
-      })),
+      [reader, other].map(async (token) => {
+        const key = crypto.randomUUID();
+        const response = await buy(token, key, payload);
+        expect(response.ok()).toBeTruthy();
+        return { token, key, id: (await response.json()).id };
+      }),
     );
     for (const p of placed)
       await orderState(p.id, p.token, ["CONFIRMED", "OUT_OF_STOCK"]);
@@ -142,6 +129,12 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
     expect(stock.available).toBe(0);
     expect(stock.held).toBe(0);
     const winner = placed[results.indexOf("CONFIRMED")];
+    const replay = await buy(winner.token, winner.key, payload);
+    expect((await replay.json()).id).toBe(winner.id);
+    const conflict = await buy(winner.token, winner.key, { ...payload, address: "Khác" });
+    expect(conflict.status()).toBe(409);
+    const otherReader = placed[results.indexOf("OUT_OF_STOCK")].token;
+    expect((await call("orders/" + winner.id, "GET", otherReader)).status()).toBe(404);
     for (const status of ["SHIPPED", "DELIVERED"])
       expect(
         (

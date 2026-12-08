@@ -45,12 +45,24 @@ public class AccountServiceImpl implements AccountService {
     }
     AddressDetails details = request.addressDetails();
     if (details != null) {
-      var resolved = addresses.resolve(details);
-      details = resolved.details();
-      address = resolved.formatted();
+      boolean completeDetails = hasText(details.provinceCode())
+          && hasText(details.wardCode())
+          && hasText(details.detail());
+      if (completeDetails || address.isEmpty()) {
+        var resolved = addresses.resolve(details);
+        details = resolved.details();
+        address = resolved.formatted();
+      } else {
+        // A partial structured address must not overwrite a usable legacy address.
+        details = null;
+      }
     }
     if (address.length() > 300) throw new BusinessException(400, "Địa chỉ tối đa 300 ký tự");
     profiles.save(subject, name, phone, address, details);
     return new ProfileResponse(name, phone, address, details);
+  }
+
+  private static boolean hasText(String value) {
+    return value != null && !value.isBlank();
   }
 }

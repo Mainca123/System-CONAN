@@ -27,12 +27,12 @@ export default function Account({ user }) {
 
   async function save(event) {
     event.preventDefault();
-    const fields = { ...Object.fromEntries(new FormData(event.currentTarget)), ...addressPayload(shipping) };
+    const contact = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
     setError("");
     setSaved(false);
     try {
-      setProfile(await api("accounts/me", "PUT", fields));
+      setProfile(await api("accounts/me", "PUT", { ...contact, ...addressPayload(shipping) }));
       setShippingAddress(null);
       setSaved(true);
     } catch (e) {

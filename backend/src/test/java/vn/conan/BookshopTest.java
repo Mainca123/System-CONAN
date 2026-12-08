@@ -77,6 +77,75 @@ class BookshopTest {
   }
 
   @Test
+  void codAndOnlineBothConfirmOrdersAndReturnTheirPaymentMethod() {
+    for (String payment : List.of("COD", "ONLINE")) {
+      int bookId = catalog.create(new BookRequest("Thanh toán " + payment, "Conan", "Test", "Kho thử")).id();
+      int sku = catalog.addVariant(bookId, new VariantRequest(1, "Test", 20000, 1)).variants().get(0).id();
+      var request = checkout(payment, sku);
+
+      var order = orders.place("payment-" + payment, "key", request);
+      assertEquals(payment, order.payment());
+      assertEquals(OrderStatus.CONFIRMED, order.status());
+      assertEquals(0, catalog.detail(bookId).variants().get(0).available());
+      assertEquals(order.id(), orders.place("payment-" + payment, "key", request).id());
+    }
+  }
+
+  @Test
+  void concurrentRequestsWithTheSameIdempotencyKeyCreateOnlyOneOrder() throws Exception {
+    int bookId = catalog.create(new BookRequest("Idempotency", "Conan", "Test", "Kho thử")).id();
+    int sku = catalog.addVariant(bookId, new VariantRequest(1, "Test", 20000, 1)).variants().get(0).id();
+    var request = checkout(sku);
+    var results = placeSameKeyTogether("same-idempotency-owner", " shared-key ", "shared-key", request);
+
+    assertEquals(results.get(0).id(), results.get(1).id());
+    assertEquals(OrderStatus.CONFIRMED, results.get(0).status());
+    assertEquals(0, catalog.detail(bookId).variants().get(0).available());
+
+    var changedRequest = checkout("ONLINE", sku);
+    var conflict = assertThrows(BusinessException.class,
+        () -> orders.place("same-idempotency-owner", "shared-key", changedRequest));
+    assertEquals(409, conflict.status());
+  }
+
+  @Test
+  void checkoutUsesLegacyAddressWhenStructuredAddressIsIncomplete() {
+    var partialAddresses = List.of(
+        new AddressDetails(null, null, null, null),
+        new AddressDetails("01", null, "Tổ dân phố 1", "12 phố A"));
+    int index = 0;
+    for (var details : partialAddresses) {
+      int bookId = catalog.create(new BookRequest("Địa chỉ cũ " + index, "Conan", "Test", "Kho thử")).id();
+      int sku = catalog.addVariant(bookId, new VariantRequest(1, "Test", 20000, 1)).variants().get(0).id();
+      var request = new CheckoutRequest("Người nhận", "  Địa chỉ lưu kiểu cũ  ", "0900000000", "COD",
+          List.of(new CheckoutRequest.Line(sku, 1)), details);
+
+      var order = orders.place("legacy-address-" + index, "key", request);
+      assertEquals("Địa chỉ lưu kiểu cũ", order.address());
+      index++;
+    }
+  }
+
+  @Test
+  void checkoutDoesNotHideInvalidCompleteStructuredAddressBehindLegacyAddress() {
+    var request = new CheckoutRequest("Người nhận", "Địa chỉ lưu kiểu cũ", "0900000000", "COD",
+        List.of(new CheckoutRequest.Line(1, 1)), new AddressDetails("79", "00004", "Tổ dân phố 1", "12 phố A"));
+
+    var error = assertThrows(BusinessException.class,
+        () -> orders.place("invalid-structured-address", "key", request));
+    assertEquals(400, error.status());
+  }
+
+  @Test
+  void profileKeepsLegacyAddressWhenStructuredAddressIsIncomplete() {
+    var profile = accounts.save("partial-profile-address", new ProfileRequest(
+        "Bạn đọc", "0900000000", "Địa chỉ lưu kiểu cũ", new AddressDetails("01", null, null, "12 phố A")));
+
+    assertEquals("Địa chỉ lưu kiểu cũ", profile.address());
+    assertNull(profile.addressDetails());
+  }
+
+  @Test
   void checkoutsWithInterleavedSkusUseAConsistentBookLockOrder() throws Exception {
     int a = catalog.create(new BookRequest("Bộ A", "Conan", "Test", "Kho A")).id();
     int b = catalog.create(new BookRequest("Bộ B", "Conan", "Test", "Kho B")).id();
@@ -140,6 +209,11 @@ class BookshopTest {
         java.util.Arrays.stream(skus).mapToObj(sku -> new CheckoutRequest.Line(sku, 1)).toList());
   }
 
+  private CheckoutRequest checkout(String payment, int... skus) {
+    return new CheckoutRequest("Người nhận", "Địa chỉ kiểm thử", "0900000000", payment,
+        java.util.Arrays.stream(skus).mapToObj(sku -> new CheckoutRequest.Line(sku, 1)).toList());
+  }
+
   private List<OrderResponse> placeTogether(String test, CheckoutRequest left, CheckoutRequest right)
       throws Exception {
     var start = new CountDownLatch(1);
@@ -152,6 +226,26 @@ class BookshopTest {
       var second = pool.submit(() -> {
         start.await();
         return orders.place(test + "-second", "key", right);
+      });
+      start.countDown();
+      return List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  private List<OrderResponse> placeSameKeyTogether(
+      String owner, String leftKey, String rightKey, CheckoutRequest request) throws Exception {
+    var start = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(2);
+    try {
+      var first = pool.submit(() -> {
+        start.await();
+        return orders.place(owner, leftKey, request);
+      });
+      var second = pool.submit(() -> {
+        start.await();
+        return orders.place(owner, rightKey, request);
       });
       start.countDown();
       return List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));

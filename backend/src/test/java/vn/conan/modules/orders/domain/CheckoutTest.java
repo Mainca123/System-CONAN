@@ -24,6 +24,15 @@ class CheckoutTest {
   }
 
   @Test
+  void acceptsOnlyCodAndOnlineAndNormalizesPayment() {
+    assertEquals("COD", checkout("cod").validated().payment());
+    assertEquals("ONLINE", checkout(" online ").validated().payment());
+    assertThrows(IllegalArgumentException.class, checkout("SIM_OK")::validated);
+    assertThrows(IllegalArgumentException.class, checkout("SIM_FAIL")::validated);
+    assertThrows(IllegalArgumentException.class, checkout("CASH")::validated);
+  }
+
+  @Test
   void rejectsPhoneWithFewerThanEightDigits() {
     var dashes =
         new Checkout("An", "Hà Nội", "--------", "COD", List.of(new Checkout.Line(1, 1)));
@@ -46,5 +55,9 @@ class CheckoutTest {
         new Checkout("An", "Hà Nội", "0901234567", "CASH", List.of(new Checkout.Line(1, 1)));
     assertThrows(IllegalArgumentException.class, dup::validated);
     assertThrows(IllegalArgumentException.class, badPay::validated);
+  }
+
+  private static Checkout checkout(String payment) {
+    return new Checkout("An", "Hà Nội", "0901234567", payment, List.of(new Checkout.Line(1, 1)));
   }
 }

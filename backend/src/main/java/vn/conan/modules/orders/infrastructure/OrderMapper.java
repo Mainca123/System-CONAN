@@ -23,5 +23,6 @@ public interface OrderMapper {
   OrderLineResponse toLine(SkuEntity sku, int quantity);
 
   @Mapping(target = "items", source = "items")
+  @Mapping(target = "payment", source = "order.payment")
   OrderResponse toResponse(PurchaseEntity order, List<OrderLineResponse> items);
 }

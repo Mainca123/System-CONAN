@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { advanceSession, api, currentUser, saved, sessionExpired } from "./api";
+import { advanceSession, api, currentUser, saved, saveLocal, sessionExpired } from "./api";
 import Account from "./Account";
 import Admin from "./Admin";
 import AssistantChat from "./AssistantChat";
 import AuthDialog from "./AuthDialog";
 import Bookstore from "./Bookstore";
-import Cart, { cartLimit } from "./Cart";
+import Cart, { cartLimit, maxCartQuantity } from "./Cart";
 import HeaderSearch from "./HeaderSearch";
 import Icon from "./Icon";
 import Orders from "./Orders";
@@ -40,19 +40,28 @@ function mergeCart(personal, guest) {
   const combined = new Map(personal.map((line) => [line.sku, line]));
   for (const line of guest) {
     const previous = combined.get(line.sku);
-    const qty = Math.min(99, (previous?.qty ?? 0) + line.qty);
+    const qty = Math.min(maxCartQuantity, (previous?.qty ?? 0) + line.qty);
     combined.set(line.sku, { ...line, qty });
   }
   return [...combined.values()];
 }
 
+function readCart(user) {
+  const stored = saved(cartStorage(user), []);
+  if (!Array.isArray(stored)) return [];
+  return mergeCart([], stored.filter((line) =>
+    Number.isSafeInteger(line?.sku) && line.sku > 0 && Number.isSafeInteger(line.qty) && line.qty > 0,
+  ));
+}
+
 function App() {
-  const [{ user, cart }, setSession] = useState(() => ({ user: undefined, cart: saved(guestCartKey, []) }));
+  const [{ user, cart }, setSession] = useState(() => ({ user: undefined, cart: readCart() }));
   const [route, setRoute] = useState(readRoute);
   const [authMode, setAuthMode] = useState(null);
   const [authMessage, setAuthMessage] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [cartVersion, setCartVersion] = useState(0);
+  const [placedOrder, setPlacedOrder] = useState(null);
   const [appError, setAppError] = useState("");
   const [notice, setNotice] = useState("");
   const [chat, setChat] = useState(false);
@@ -70,9 +79,10 @@ function App() {
   const changeSession = useCallback((nextUser) => {
     activeUser.current = nextUser;
     advanceSession();
+    setPlacedOrder((current) => current?.owner === nextUser?.id ? current : null);
     setSession((current) => {
       if (current.user?.id === nextUser?.id) return { user: nextUser, cart: current.cart };
-      const stored = saved(cartStorage(nextUser), []);
+      const stored = readCart(nextUser);
       return { user: nextUser, cart: nextUser && !current.user ? mergeCart(stored, current.cart) : stored };
     });
   }, []);
@@ -100,8 +110,8 @@ function App() {
   }, [user, changeSession]);
 
   useEffect(() => {
-    localStorage.setItem(cartStorage(user), JSON.stringify(cart));
-    if (user) localStorage.removeItem(guestCartKey);
+    saveLocal(cartStorage(user), cart);
+    if (user) saveLocal(guestCartKey);
   }, [user, cart]);
 
   useEffect(() => {
@@ -140,21 +150,30 @@ function App() {
   }
 
   function add(book, variant, count = 1) {
-    const qtyToAdd = Math.max(1, Number(count) || 1);
-    const maxAllowed = Math.min(99, variant.available);
+    const qtyToAdd = Math.max(1, Math.trunc(Number(count)) || 1);
+    const maxAllowed = Math.min(maxCartQuantity, variant.available);
     const line = cart.find((item) => item.sku === variant.id);
+    if (!Number.isFinite(maxAllowed) || maxAllowed < 1) {
+      setAppError("Tập này đã hết hàng.");
+      return false;
+    }
     if ((line?.qty ?? 0) >= maxAllowed || (!line && cart.length >= cartLimit)) {
       setAppError(line ? "Đã đạt số lượng tối đa có thể đặt." : `Giỏ hàng có tối đa ${cartLimit} tập và phiên bản khác nhau.`);
-      return;
+      return false;
     }
-    const nextQty = Math.min(maxAllowed, (line?.qty ?? 0) + qtyToAdd);
     const item = {
-      sku: variant.id, bookId: book.id, qty: nextQty, title: book.title, volume: variant.volume,
+      sku: variant.id, bookId: book.id, title: book.title, volume: variant.volume,
       edition: variant.edition, price: variant.price, available: variant.available,
     };
-    setCart((items) => line ? items.map((row) => row.sku === item.sku ? item : row) : [...items, item]);
+    setCart((items) => {
+      const existing = items.find((row) => row.sku === item.sku);
+      if ((existing?.qty ?? 0) >= maxAllowed || (!existing && items.length >= cartLimit)) return items;
+      const next = { ...item, qty: Math.min(maxAllowed, (existing?.qty ?? 0) + qtyToAdd) };
+      return existing ? items.map((row) => row.sku === item.sku ? next : row) : [...items, next];
+    });
     setAppError("");
     setNotice(qtyToAdd > 1 ? `Đã thêm ${qtyToAdd} cuốn vào giỏ hàng` : "Đã thêm vào giỏ hàng");
+    return true;
   }
 
   function runAssistantActions(actions) {
@@ -207,7 +226,7 @@ function App() {
     go(`${paths.orders}/${encodeURIComponent(orderId)}`);
   }
 
-  function completed(order) {
+  function completed(order, owner) {
     if (completedOrders.current.has(order.id)) return;
     completedOrders.current.add(order.id);
     const ordered = new Map(order.items.map((item) => [item.sku, item.qty]));
@@ -215,12 +234,13 @@ function App() {
       return items.map((item) => ({ ...item, qty: item.qty - (ordered.get(item.sku) ?? 0) }))
         .filter((item) => item.qty > 0);
     }
-    if (order.owner === activeUser.current?.id) {
+    if (owner === activeUser.current?.id) {
+      setPlacedOrder({ owner, order });
       setCart(removeOrdered);
       if (readRoute().page === "cart") openOrder(order.id);
     } else {
-      const key = cartStorage({ id: order.owner });
-      localStorage.setItem(key, JSON.stringify(removeOrdered(saved(key, []))));
+      const checkoutUser = { id: owner };
+      saveLocal(cartStorage(checkoutUser), removeOrdered(readCart(checkoutUser)));
     }
   }
 
@@ -284,7 +304,7 @@ function App() {
             onGenreChange={setSelectedGenre}
           />
         </div>
-        {page === "book" && <BookDetail key={id} id={id} onAdd={add} onBuyNow={(book, variant, qty) => { add(book, variant, qty); go(paths.cart); }} onShop={() => go(paths.shop)} />}
+        {page === "book" && <BookDetail key={id} id={id} onAdd={add} onBuyNow={(book, variant, qty) => { if (add(book, variant, qty)) go(paths.cart); }} onShop={() => go(paths.shop)} />}
         <Cart key={cartVersion} active={page === "cart"} items={cart} books={catalog.data ?? []} setItems={setCart} user={user}
           signIn={() => openAuth("login")} onShop={() => go(paths.shop)} onComplete={completed} />
         {privatePage && !user && (
@@ -297,7 +317,8 @@ function App() {
             </>}
           </section>
         )}
-        {page === "orders" && user && <Orders key={id ?? "history"} id={id}
+        {page === "orders" && user && <Orders key={user.id + "/" + (id ?? "history")} id={id}
+          initialOrder={placedOrder?.owner === user.id && placedOrder.order.id === id ? placedOrder.order : null}
           onList={() => go(paths.orders)} onOpen={openOrder} onShop={() => go(paths.shop)} />}
         {page === "account" && user && <Account key={user.id} user={user} />}
         {page === "missing" && <section className="panel access-panel empty-state">

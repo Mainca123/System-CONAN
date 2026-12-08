@@ -4,17 +4,37 @@ import { api } from "./api";
 const empty = { provinceCode: "", wardCode: "", locality: "", detail: "" };
 
 export function addressDraft(profile) {
-  if (profile?.addressDetails) return { ...empty, ...profile.addressDetails };
-  return profile?.address ? { legacy: profile.address } : empty;
+  const details = profile?.addressDetails ? cleanDetails(profile.addressDetails) : empty;
+  if (details.provinceCode && details.wardCode && details.detail) return details;
+  return profile?.address ? { legacy: profile.address } : details;
 }
 
-function hasDetails(draft) {
-  return Object.values(draft).some((value) => value?.trim());
+function cleanDetails(draft) {
+  return {
+    provinceCode: draft.provinceCode?.trim() ?? "",
+    wardCode: draft.wardCode?.trim() ?? "",
+    locality: draft.locality?.trim() ?? "",
+    detail: draft.detail?.trim() ?? "",
+  };
 }
 
-export function addressPayload(draft) {
-  if ("legacy" in draft) return { address: draft.legacy };
-  return hasDetails(draft) ? { addressDetails: draft } : { address: "" };
+export function addressPayload(draft, required = false) {
+  if ("legacy" in draft) {
+    const address = draft.legacy.trim();
+    if ((required && !address) || address.length > 300) {
+      throw new Error("Nhập địa chỉ giao hàng, tối đa 300 ký tự.");
+    }
+    return { address };
+  }
+  const details = cleanDetails(draft);
+  if (!required && !Object.values(details).some(Boolean)) return { address: "" };
+  if (!/^\d{2}$/.test(details.provinceCode) || !/^\d{5}$/.test(details.wardCode)) {
+    throw new Error("Chọn tỉnh/thành phố và xã/phường giao hàng.");
+  }
+  if (!details.detail || details.detail.length > 150 || details.locality.length > 80) {
+    throw new Error("Nhập địa chỉ chi tiết (tối đa 150 ký tự) và tên thôn/tổ dân phố nếu có (tối đa 80 ký tự).");
+  }
+  return { addressDetails: details };
 }
 
 function useOptions(path, revision) {
@@ -41,9 +61,9 @@ export default function AddressFields({ value, onChange, required = false }) {
   const [revision, setRevision] = useState(0);
   const legacy = "legacy" in value;
   const provinces = useOptions(legacy ? null : "addresses/provinces", revision);
-  const wards = useOptions(value.provinceCode ? "addresses/provinces/" + value.provinceCode + "/wards" : null, revision);
-  const localities = useOptions(value.wardCode ? "addresses/wards/" + value.wardCode + "/localities" : null, revision);
-  const addressRequired = required || hasDetails(value);
+  const wards = useOptions(value.provinceCode ? "addresses/provinces/" + encodeURIComponent(value.provinceCode) + "/wards" : null, revision);
+  const localities = useOptions(value.wardCode ? "addresses/wards/" + encodeURIComponent(value.wardCode) + "/localities" : null, revision);
+  const addressRequired = required || Object.values(cleanDetails(value)).some(Boolean);
 
   if (legacy) {
     return (
@@ -69,8 +89,13 @@ export default function AddressFields({ value, onChange, required = false }) {
 
   const selectedProvince = provinces.items.find((item) => item.code === value.provinceCode);
   const selectedWard = wards.items.find((item) => item.code === value.wardCode);
-  const preview = [value.detail, value.locality, selectedWard?.name, selectedProvince?.name]
-    .filter((part) => part?.trim()).join(", ");
+  const savedProvince = value.provinceCode && (provinces.loading || provinces.failed);
+  const savedWard = value.wardCode && (wards.loading || wards.failed);
+  const provinceCode = selectedProvince || savedProvince ? value.provinceCode : "";
+  const wardCode = (selectedWard || savedWard) && provinceCode ? value.wardCode : "";
+  const { detail, locality } = cleanDetails(value);
+  const preview = [detail, locality, selectedWard?.name, selectedProvince?.name].filter(Boolean).join(", ");
+  const addressError = preview.length > 300 ? "Địa chỉ giao hàng tối đa 300 ký tự." : "";
 
   return (
     <div className="address-fields">
@@ -78,11 +103,12 @@ export default function AddressFields({ value, onChange, required = false }) {
         <label htmlFor={`${fieldId}-province`}>Tỉnh/thành phố</label>
         <select
           id={`${fieldId}-province`}
-          value={value.provinceCode}
+          value={provinceCode}
           onChange={(event) => update({ provinceCode: event.target.value, wardCode: "", locality: "" })}
           required={addressRequired}
         >
           <option value="">{provinces.loading ? "Đang tải tỉnh/thành…" : "Chọn tỉnh/thành phố"}</option>
+          {savedProvince && <option value={value.provinceCode}>Tỉnh/thành đã lưu ({value.provinceCode})</option>}
           {provinces.items.map((province) => <option key={province.code} value={province.code}>{province.name}</option>)}
         </select>
       </div>
@@ -90,12 +116,13 @@ export default function AddressFields({ value, onChange, required = false }) {
         <label htmlFor={`${fieldId}-ward`}>Xã/phường/đặc khu</label>
         <select
           id={`${fieldId}-ward`}
-          value={value.wardCode}
+          value={wardCode}
           onChange={(event) => update({ wardCode: event.target.value, locality: "" })}
-          disabled={!value.provinceCode}
+          disabled={!provinceCode}
           required={addressRequired}
         >
           <option value="">{wards.loading ? "Đang tải xã/phường…" : "Chọn xã/phường/đặc khu"}</option>
+          {savedWard && provinceCode && <option value={value.wardCode}>Xã/phường đã lưu ({value.wardCode})</option>}
           {wards.items.map((ward) => <option key={ward.code} value={ward.code}>{ward.name}</option>)}
         </select>
       </div>
@@ -105,7 +132,7 @@ export default function AddressFields({ value, onChange, required = false }) {
           <button type="button" onClick={() => setRevision((n) => n + 1)}>Tải lại</button>
         </p>
       )}
-      {value.wardCode && (
+      {wardCode && (
         <div className="address-field">
           <label htmlFor={`${fieldId}-locality`}>Thôn, ấp hoặc tổ dân phố</label>
           <input
@@ -132,6 +159,7 @@ export default function AddressFields({ value, onChange, required = false }) {
       <label>
         Địa chỉ chi tiết
         <textarea
+          ref={(field) => field?.setCustomValidity(addressError)}
           value={value.detail}
           onChange={(event) => update({ detail: event.target.value })}
           required={addressRequired}
@@ -140,7 +168,8 @@ export default function AddressFields({ value, onChange, required = false }) {
           placeholder="Số nhà, tên đường, ngõ/hẻm hoặc tòa nhà"
         />
       </label>
-      {selectedWard && value.detail.trim() && <p className="address-preview">{preview}</p>}
+      {addressError && <p className="inline-error" role="alert">{addressError}</p>}
+      {selectedProvince && selectedWard && detail && <p className="address-preview">{preview}</p>}
       {!required && addressRequired && (
         <button type="button" onClick={() => onChange(empty)}>Xóa địa chỉ</button>
       )}

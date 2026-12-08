@@ -5,6 +5,10 @@ export function advanceSession() {
   sessionRevision += 1;
 }
 
+export function sessionVersion() {
+  return sessionRevision;
+}
+
 export async function currentUser() {
   try {
     return await api("auth/me");
@@ -82,5 +86,14 @@ export function saved(key, fallback) {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
   } catch {
     return fallback;
+  }
+}
+
+export function saveLocal(key, value) {
+  try {
+    if (value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Checkout and the cart can still use their in-memory state.
   }
 }
