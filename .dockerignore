@@ -1,10 +1,13 @@
 .git
 .gitignore
 **/target
+backend/data
+data
 **/node_modules
 frontend/dist
 frontend/test-results
 .env
 backend/.env
+**/.idea
 *.log
 README.md

@@ -1,0 +1,32 @@
+package vn.conan.modules.catalog.infrastructure;
+
+import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+import io.quarkus.panache.common.Sort;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.persistence.LockModeType;
+import java.util.List;
+import java.util.Optional;
+import vn.conan.modules.catalog.domain.SkuEntity;
+
+@ApplicationScoped
+public class SkuRepository implements PanacheRepositoryBase<SkuEntity, Integer> {
+  public List<SkuEntity> variants(int bookId) {
+    return list("book.id", Sort.by("volume", "edition"), bookId);
+  }
+
+  public boolean exists(int bookId, int volume, String edition) {
+    return count("book.id = ?1 and volume = ?2 and edition = ?3", bookId, volume, edition) != 0;
+  }
+
+  public List<Integer> bookIdsForSkus(List<Integer> skuIds) {
+    return getEntityManager().createQuery("""
+        select distinct s.book.id from SkuEntity s where s.id in :skuIds order by s.book.id
+        """, Integer.class)
+        .setParameter("skuIds", skuIds)
+        .getResultList();
+  }
+
+  public Optional<SkuEntity> lockStock(int id) {
+    return Optional.ofNullable(findById(id, LockModeType.PESSIMISTIC_WRITE));
+  }
+}

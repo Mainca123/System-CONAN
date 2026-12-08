@@ -5,9 +5,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api/catalog": "http://localhost:8081",
-      "/api/orders": "http://localhost:8082",
-      "/api/assistant": "http://localhost:8083",
+      "/api": process.env.BACKEND_URL || process.env.GATEWAY_URL || "http://127.0.0.1:8080",
     },
   },
 });

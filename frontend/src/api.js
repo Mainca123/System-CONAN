@@ -1,32 +1,65 @@
-import Keycloak from "keycloak-js";
-export const auth = new Keycloak({
-  url: window.CONAN_IDENTITY_URL || import.meta.env.VITE_IDENTITY_URL || "http://localhost:8181",
-  realm: "conan",
-  clientId: "conan-web",
-});
+export const sessionExpired = "conan:session-expired";
+let sessionRevision = 0;
+
+export function advanceSession() {
+  sessionRevision += 1;
+}
+
+export async function currentUser() {
+  try {
+    return await api("auth/me");
+  } catch (error) {
+    if (error.status === 401) return null;
+    throw error;
+  }
+}
 export async function api(path, method = "GET", body, extra = {}) {
+  const requestedRevision = sessionRevision;
   const headers = { ...extra };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth.authenticated) {
-    await auth.updateToken(30);
-    headers.Authorization = "Bearer " + auth.token;
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    headers["X-Conan-Request"] = "1";
   }
-  const response = await fetch("/api/" + path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await response.text();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), path === "assistant/ask" ? 75000 : 20000);
+  let response;
+  let text;
+  try {
+    response = await fetch("/api/" + path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } catch {
+    throw new Error(controller.signal.aborted
+      ? "Nhà sách phản hồi chậm. Vui lòng thử lại."
+      : "Không kết nối được với Nhà sách Conan. Vui lòng thử lại.");
+  } finally {
+    clearTimeout(timeout);
+  }
   let data;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
     data = null;
   }
-  if (!response.ok)
-    throw new Error(
-      data?.message || "Không thể hoàn tất yêu cầu (" + response.status + ").",
-    );
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("auth/") && requestedRevision === sessionRevision) {
+      window.dispatchEvent(new Event(sessionExpired));
+    }
+    const message = response.status === 401
+      ? "Vui lòng đăng nhập lại để tiếp tục."
+      : response.status === 403
+        ? "Tài khoản của bạn không có quyền thực hiện thao tác này."
+        : "Không thể hoàn tất yêu cầu (" + response.status + ").";
+    throw Object.assign(new Error(data?.message || message), { status: response.status });
+  }
+  if (response.status !== 204 && data == null) {
+    throw new Error("Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.");
+  }
   return data;
 }
 export const money = (n) =>

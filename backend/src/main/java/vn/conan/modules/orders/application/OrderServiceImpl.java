@@ -1,0 +1,173 @@
+package vn.conan.modules.orders.application;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+import org.jboss.logging.Logger;
+import vn.conan.common.domain.BusinessException;
+import vn.conan.modules.address.application.AddressService;
+import vn.conan.modules.catalog.domain.SkuEntity;
+import vn.conan.modules.catalog.infrastructure.CatalogRepository;
+import vn.conan.modules.catalog.infrastructure.SkuRepository;
+import vn.conan.modules.orders.api.CheckoutRequest;
+import vn.conan.modules.orders.api.OrderLineResponse;
+import vn.conan.modules.orders.api.OrderResponse;
+import vn.conan.modules.orders.domain.Checkout;
+import vn.conan.modules.orders.domain.OrderStatus;
+import vn.conan.modules.orders.domain.PurchaseEntity;
+import vn.conan.modules.orders.infrastructure.OrderMapper;
+import vn.conan.modules.orders.infrastructure.OrderRepository;
+
+@ApplicationScoped
+public class OrderServiceImpl implements OrderService {
+  private static final Logger LOG = Logger.getLogger(OrderServiceImpl.class);
+  private static final TypeReference<List<OrderLineResponse>> ORDER_LINES = new TypeReference<>() {};
+
+  private record LockedLine(SkuEntity sku, OrderLineResponse response) {}
+
+  private final OrderRepository orders;
+  private final CatalogRepository books;
+  private final SkuRepository inventory;
+  private final OrderMapper mapper;
+  private final ObjectMapper json;
+  private final AddressService addresses;
+  private final MeterRegistry metrics;
+
+  @Inject
+  public OrderServiceImpl(
+      OrderRepository orders, CatalogRepository books, SkuRepository inventory,
+      OrderMapper mapper, ObjectMapper json, AddressService addresses, MeterRegistry metrics) {
+    this.orders = orders;
+    this.books = books;
+    this.inventory = inventory;
+    this.mapper = mapper;
+    this.json = json;
+    this.addresses = addresses;
+    this.metrics = metrics;
+  }
+
+  @Override
+  @Transactional
+  public OrderResponse place(String owner, String key, CheckoutRequest request) {
+    if (key == null || key.isBlank() || key.length() > 80 || request == null) {
+      throw new BusinessException(400, "Thiếu mã yêu cầu hoặc nội dung đơn");
+    }
+    Checkout checkout;
+    try {
+      String address = request.addressDetails() == null
+          ? request.address() : addresses.resolve(request.addressDetails()).formatted();
+      checkout = mapper.toCommand(request, address).validated();
+    } catch (IllegalArgumentException e) {
+      throw new BusinessException(400, e.getMessage());
+    }
+
+    String id = UUID.randomUUID().toString();
+    String hash = requestHash(checkout);
+    String requestedLines = writeLines(checkout.items());
+    orders.insertIfAbsent(id, owner, key, hash, checkout, requestedLines);
+    var order = orders.findRequest(owner, key);
+    if (!hash.equals(order.getRequestHash())) {
+      throw new BusinessException(409, "Mã yêu cầu đã dùng cho giỏ hàng khác");
+    }
+    if (!id.equals(order.getId())) return view(order);
+
+    // All inventory mutations lock books before SKUs, independently of SKU numbering.
+    var skuIds = checkout.items().stream().map(Checkout.Line::sku).toList();
+    for (int bookId : inventory.bookIdsForSkus(skuIds)) {
+      if (books.lockActive(bookId).isEmpty()) return outOfStock(order, requestedLines);
+    }
+
+    var lines = new ArrayList<LockedLine>();
+    long total = 0;
+    for (var line : checkout.items()) {
+      var sku = inventory.lockStock(line.sku()).orElse(null);
+      if (sku == null || sku.getAvailable() < line.qty()) {
+        return outOfStock(order, requestedLines);
+      }
+      total += (long) sku.getPrice() * line.qty();
+      lines.add(new LockedLine(sku, mapper.toLine(sku, line.qty())));
+    }
+
+    boolean paid = !"SIM_FAIL".equals(checkout.payment());
+    if (paid) {
+      for (var line : lines) line.sku().sell(line.response().qty());
+    }
+    var snapshot = lines.stream().map(LockedLine::response).toList();
+    OrderStatus finalStatus = paid ? OrderStatus.CONFIRMED : OrderStatus.PAYMENT_FAILED;
+    order.finish(finalStatus, total, writeLines(snapshot));
+    metrics.counter("conan_orders_total", "status", finalStatus.name()).increment();
+    LOG.infof("Order %s finished with status=%s total=%d", order.getId(), finalStatus, total);
+    return mapper.toResponse(order, snapshot);
+  }
+
+  @Override
+  public List<OrderResponse> history(String owner) {
+    return orders.forOwner(owner).stream().map(this::view).toList();
+  }
+
+  @Override
+  public List<OrderResponse> adminList() {
+    return orders.all().stream().map(this::view).toList();
+  }
+
+  @Override
+  public OrderResponse get(String owner, String id) {
+    return orders.findOwned(owner, id).map(this::view)
+        .orElseThrow(() -> new BusinessException(404, "Không tìm thấy dữ liệu"));
+  }
+
+  @Override
+  @Transactional
+  public void progress(String id, String next) {
+    if (next == null) throw new BusinessException(400, "Thiếu trạng thái đơn hàng");
+    boolean updated = switch (next) {
+      case "SHIPPED" -> orders.progress(id, OrderStatus.CONFIRMED, OrderStatus.SHIPPED);
+      case "DELIVERED" -> orders.progress(id, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
+      default -> false;
+    };
+    if (!updated) throw new BusinessException(409, "Trạng thái đơn không hợp lệ");
+    LOG.infof("Order %s progressed to %s", id, next);
+  }
+
+  private String requestHash(Checkout checkout) {
+    try {
+      byte[] content = json.writeValueAsBytes(checkout);
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    } catch (JsonProcessingException | NoSuchAlgorithmException e) {
+      throw new IllegalStateException("Cannot compute checkout request hash", e);
+    }
+  }
+
+  private OrderResponse outOfStock(PurchaseEntity order, String requestedLines) {
+    order.finish(OrderStatus.OUT_OF_STOCK, 0, requestedLines);
+    metrics.counter("conan_orders_total", "status", OrderStatus.OUT_OF_STOCK.name()).increment();
+    LOG.infof("Order %s finished with status=OUT_OF_STOCK", order.getId());
+    return view(order);
+  }
+
+  private String writeLines(List<?> lines) {
+    try {
+      return json.writeValueAsString(lines);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Cannot store order lines", e);
+    }
+  }
+
+  private OrderResponse view(PurchaseEntity order) {
+    try {
+      return mapper.toResponse(order, json.readValue(order.getLinesJson(), ORDER_LINES));
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Cannot read order lines", e);
+    }
+  }
+}

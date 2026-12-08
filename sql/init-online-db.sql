@@ -1,0 +1,1 @@
+CREATE DATABASE IF NOT EXISTS conan_bookshop CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;

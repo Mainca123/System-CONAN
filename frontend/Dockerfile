@@ -13,18 +13,7 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 
-ENV PORT=80 \
-    CATALOG_URL=http://catalog:8081 \
-    ORDERS_URL=http://orders:8082 \
-    ASSISTANT_URL=http://assistant:8083 \
-    IDENTITY_URL=http://localhost:8181 \
-    NGINX_ENVSUBST_FILTER="^(PORT|CATALOG_URL|ORDERS_URL|ASSISTANT_URL)$"
-
 COPY --from=build /app/dist /usr/share/nginx/html
-COPY frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY frontend/docker-entrypoint.d/40-runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
-
-RUN sed -i 's/\r$//' /docker-entrypoint.d/40-runtime-config.sh \
-    && chmod +x /docker-entrypoint.d/40-runtime-config.sh
+COPY frontend/default.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80

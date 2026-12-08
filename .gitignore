@@ -1,8 +1,13 @@
 **/target/
+/backend/data/
+/data/
 **/node_modules/
 frontend/dist/
 frontend/test-results/
 .env
 backend/.env
+.idea/
+**/.idea/
+*.iml
 *.log
 .DS_Store

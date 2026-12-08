@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: conan-bookshop
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /q/health/ready
+    envVars:
+      - key: BACKEND_HOST
+        value: 0.0.0.0
+      - key: AUTH_TRUST_PROXY
+        value: "true"
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: SWAGGER_ENABLED
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DB_POOL_MIN
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: BOOKSHOP_DB_NAME
+        value: conan_bookshop
+      - key: ONLINE_DB_PORT
+        value: "4000"
+      - key: ONLINE_DB_PARAMS
+        value: sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&characterEncoding=UTF-8
+      - key: ONLINE_DB_HOST
+        sync: false
+      - key: ONLINE_DB_USER
+        sync: false
+      - key: ONLINE_DB_PASSWORD
+        sync: false
+      - key: AUTH_ADMIN_EMAIL
+        sync: false
+      - key: AUTH_ADMIN_PASSWORD
+        sync: false
+      - key: LLM_API_URL
+        value: https://9router.mainca-it.duckdns.org/v1
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: conan
