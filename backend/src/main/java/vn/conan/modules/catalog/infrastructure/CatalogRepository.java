@@ -2,7 +2,6 @@ package vn.conan.modules.catalog.infrastructure;
 
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.Tuple;
 import java.util.List;
 import java.util.Optional;
@@ -28,9 +27,14 @@ public class CatalogRepository implements PanacheRepositoryBase<BookEntity, Inte
     return find("id = ?1 and active = true", id).firstResultOptional();
   }
 
+  @SuppressWarnings("unchecked")
   public Optional<BookEntity> lockActive(int id) {
-    return find("id = ?1 and active = true", id)
-        .withLock(LockModeType.PESSIMISTIC_WRITE)
-        .firstResultOptional();
+    // Use plain FOR UPDATE (without Hibernate 7's "FOR UPDATE OF <alias>") for TiDB compatibility.
+    List<BookEntity> rows = getEntityManager().createNativeQuery("""
+        SELECT * FROM books WHERE id = ?1 AND active = TRUE FOR UPDATE
+        """, BookEntity.class)
+        .setParameter(1, id)
+        .getResultList();
+    return rows.stream().findFirst();
   }
 }

@@ -3,7 +3,6 @@ package vn.conan.modules.orders.infrastructure;
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import vn.conan.modules.orders.domain.Checkout;
@@ -31,9 +30,13 @@ public class OrderRepository implements PanacheRepositoryBase<PurchaseEntity, St
   }
 
   public PurchaseEntity findRequest(String owner, String key) {
-    return find("owner = ?1 and requestKey = ?2", owner, key)
-        .withLock(LockModeType.PESSIMISTIC_WRITE)
-        .singleResult();
+    // Use plain FOR UPDATE (without Hibernate 7's "FOR UPDATE OF <alias>") for TiDB compatibility.
+    return (PurchaseEntity) getEntityManager().createNativeQuery("""
+        SELECT * FROM purchases WHERE owner = ?1 AND request_key = ?2 FOR UPDATE
+        """, PurchaseEntity.class)
+        .setParameter(1, owner)
+        .setParameter(2, key)
+        .getSingleResult();
   }
 
   public Optional<PurchaseEntity> findOwned(String owner, String id) {

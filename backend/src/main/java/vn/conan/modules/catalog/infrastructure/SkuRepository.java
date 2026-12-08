@@ -3,7 +3,6 @@ package vn.conan.modules.catalog.infrastructure;
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import vn.conan.modules.catalog.domain.SkuEntity;
@@ -26,7 +25,14 @@ public class SkuRepository implements PanacheRepositoryBase<SkuEntity, Integer> 
         .getResultList();
   }
 
+  @SuppressWarnings("unchecked")
   public Optional<SkuEntity> lockStock(int id) {
-    return Optional.ofNullable(findById(id, LockModeType.PESSIMISTIC_WRITE));
+    // Use plain FOR UPDATE (without Hibernate 7's "FOR UPDATE OF <alias>") for TiDB compatibility.
+    List<SkuEntity> rows = getEntityManager().createNativeQuery("""
+        SELECT * FROM sku WHERE id = ?1 FOR UPDATE
+        """, SkuEntity.class)
+        .setParameter(1, id)
+        .getResultList();
+    return rows.stream().findFirst();
   }
 }
