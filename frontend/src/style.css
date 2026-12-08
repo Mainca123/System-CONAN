@@ -1538,24 +1538,69 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 
 .order-filter-bar {
   display: flex;
+  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 12px;
+  padding: 14px 18px;
   margin-bottom: 14px;
 }
-.order-filter-bar button {
-  min-height: 36px;
-  padding: 7px 13px;
-  border-radius: 100px;
-  background: transparent;
-  font-size: .83rem;
+.portal-order-filter {
+  margin: 0;
+  min-width: 210px;
+}
+.portal-order-filter select {
+  margin-top: 6px;
+}
+.order-filter-bar button,
+.portal-refresh-btn {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: var(--surface);
+  font-size: .85rem;
+  white-space: nowrap;
 }
 .order-filter-bar button:hover {
   background: var(--accent-soft);
+  color: var(--accent);
 }
 .order-filter-bar button.active {
   background: var(--accent);
   border-color: var(--accent);
   color: white;
+}
+.order-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.checkout-online-gate {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.online-paid-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: .86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.online-paid-confirm input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--accent);
 }
 
 .chatButton, .chat, .toast { position: fixed; right: max(16px, calc((100vw - 1350px) / 2)); z-index: 6; }

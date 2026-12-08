@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import AddressFields, { addressDraft, addressPayload } from "./AddressFields";
 import BookCover from "./BookCover";
 import Icon from "./Icon";
+import { PaymentQrCard } from "./Orders";
 import { api, money, saved, saveLocal, sessionVersion } from "./api";
 import { useResource } from "./useResource";
 
@@ -66,6 +67,8 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
   const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(false);
   const [stockRevision, setStockRevision] = useState(0);
+  const [onlinePaid, setOnlinePaid] = useState(false);
+  const [previewRef] = useState(() => `CONAN-${Math.random().toString(36).slice(2, 10).toUpperCase()}`);
   const submitting = useRef(false);
   const lastAttempt = useRef(null);
   const shipping = draft?.owner === user?.id ? draft?.fields ?? emptyDraft : emptyDraft;
@@ -90,6 +93,11 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
   });
   const total = lines.reduce((sum, { item, price }) => sum + item.qty * price, 0);
   const shortage = lines.some(({ item, max }) => item.qty > max);
+  const needsOnlineConfirm = payment === "ONLINE" && !onlinePaid;
+
+  useEffect(() => {
+    setOnlinePaid(false);
+  }, [payment, total]);
 
   function showError(message) {
     setFailure({ owner: user.id, message });
@@ -140,6 +148,9 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
       }
       if (!/^[+0-9 ()-]{8,18}$/.test(cleanPhone) || cleanPhone.replace(/\D/g, "").length < 8) {
         throw new Error("Nhập số điện thoại hợp lệ có ít nhất 8 chữ số.");
+      }
+      if (payment === "ONLINE" && !onlinePaid) {
+        throw new Error("Vui lòng quét mã QR và xác nhận đã thanh toán trực tuyến trước khi gửi đơn, hoặc đổi sang COD.");
       }
       const payload = {
         recipient: cleanRecipient,
@@ -276,10 +287,28 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
                       </label>
                     ))}
                   </fieldset>
+                  {payment === "ONLINE" && total > 0 && (
+                    <div className="checkout-online-gate">
+                      <PaymentQrCard amount={total} transferCode={previewRef} title="Quét mã QR để thanh toán trước khi gửi đơn" />
+                      <label className="online-paid-confirm">
+                        <input
+                          type="checkbox"
+                          checked={onlinePaid}
+                          onChange={(event) => {
+                            setFailure(null);
+                            setOnlinePaid(event.target.checked);
+                          }}
+                        />
+                        <span>Tôi đã hoàn tất chuyển khoản trực tuyến đúng số tiền và nội dung trên.</span>
+                      </label>
+                    </div>
+                  )}
                 </>
               )}
-              <button className="primary checkout-submit" disabled={busy}>
-                {user ? (busy ? "Đang đặt hàng…" : "Đặt hàng") : "Đăng nhập để đặt hàng"} <Icon name="arrow" size={19} />
+              <button className="primary checkout-submit" disabled={busy || Boolean(user && needsOnlineConfirm)}>
+                {user
+                  ? (busy ? "Đang đặt hàng…" : needsOnlineConfirm ? "Xác nhận đã thanh toán online để gửi đơn" : "Đặt hàng")
+                  : "Đăng nhập để đặt hàng"} <Icon name="arrow" size={19} />
               </button>
             </fieldset>
           </form>

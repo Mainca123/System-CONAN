@@ -54,4 +54,9 @@ public class OrderRepository implements PanacheRepositoryBase<PurchaseEntity, St
   public boolean progress(String id, OrderStatus previous, OrderStatus next) {
     return update("status = ?1 where id = ?2 and status = ?3", next, id, previous) == 1;
   }
+
+  public boolean confirmReceived(String owner, String id) {
+    return update("status = ?1 where id = ?2 and owner = ?3 and status = ?4",
+        OrderStatus.COMPLETED, id, owner, OrderStatus.DELIVERED) == 1;
+  }
 }

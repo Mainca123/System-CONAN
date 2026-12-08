@@ -150,6 +150,21 @@ public class OrderServiceImpl implements OrderService {
 
   @Override
   @Transactional
+  public OrderResponse confirmReceived(String owner, String id) {
+    var order = orders.findOwned(owner, id)
+        .orElseThrow(() -> new BusinessException(404, "Không tìm thấy đơn hàng"));
+    if (order.getStatus() == OrderStatus.COMPLETED) {
+      return view(order);
+    }
+    if (!orders.confirmReceived(owner, id)) {
+      throw new BusinessException(409, "Chỉ có thể xác nhận đã nhận hàng sau khi đơn đã được giao.");
+    }
+    LOG.infof("Order %s confirmed received by owner %s", id, owner);
+    return view(orders.findOwned(owner, id).orElse(order));
+  }
+
+  @Override
+  @Transactional
   public void progress(String id, String next) {
     if (next == null) throw new BusinessException(400, "Thiếu trạng thái đơn hàng");
     boolean updated = switch (next) {

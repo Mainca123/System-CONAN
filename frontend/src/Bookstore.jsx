@@ -18,9 +18,7 @@ const orderFilters = [
   ["CONFIRMED", "Chờ giao"],
   ["SHIPPED", "Đang giao"],
   ["DELIVERED", "Đã giao"],
-  ["PENDING", status.PENDING],
-  ["CONFIRMING", status.CONFIRMING],
-  ["RELEASING", status.RELEASING],
+  ["COMPLETED", "Đã nhận hàng"],
   ["FAILED", "Hết hàng / Lỗi"],
 ];
 
@@ -97,7 +95,7 @@ function OrderManagement({ orders, orderFilter, onFilterChange }) {
       {msg && <p className="success-note" role="status"><Icon name="check" size={18} /> {msg}</p>}
       {error && <p className="alert" role="alert">{error}</p>}
       <div className="portal-toolbar order-filter-bar panel">
-        <label className="portal-order-filter" style={{ margin: 0 }}>
+        <label className="portal-order-filter">
           Trạng thái đơn hàng
           <select value={orderFilter} onChange={(event) => onFilterChange(event.target.value)}>
             {orderFilters.map(([value, label]) => (
@@ -105,7 +103,7 @@ function OrderManagement({ orders, orderFilter, onFilterChange }) {
             ))}
           </select>
         </label>
-        <button type="button" onClick={orders.reload} disabled={orders.loading || busy}>
+        <button type="button" className="portal-refresh-btn" onClick={orders.reload} disabled={orders.loading || busy}>
           <Icon name="refresh" size={17} /> Làm mới
         </button>
       </div>

@@ -42,6 +42,12 @@ public class OrdersController {
     return orders.get(user.subject(), id);
   }
 
+  @POST
+  @Path("/{id}/confirm-received")
+  public OrderResponse confirmReceived(@PathParam("id") String id) {
+    return orders.confirmReceived(user.subject(), id);
+  }
+
   @GET
   @Path("/admin")
   @RolesAllowed({"admin", "staff"})

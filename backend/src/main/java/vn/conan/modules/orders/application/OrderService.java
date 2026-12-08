@@ -13,5 +13,7 @@ public interface OrderService {
 
   OrderResponse get(String owner, String id);
 
+  OrderResponse confirmReceived(String owner, String id);
+
   void progress(String id, String status);
 }

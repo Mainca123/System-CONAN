@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import QRCode from "qrcode";
-import { money, status } from "./api";
+import { api, money, status } from "./api";
 import { useResource } from "./useResource";
 import Icon from "./Icon";
 
@@ -10,7 +10,7 @@ const payments = {
 };
 
 const orderDate = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" });
-const steps = ["CONFIRMED", "SHIPPED", "DELIVERED"];
+const steps = ["CONFIRMED", "SHIPPED", "DELIVERED", "COMPLETED"];
 
 const transferAccount = {
   bank: "MB Bank",
@@ -69,14 +69,15 @@ function PaymentQrImage({ src, amount, transferCode }) {
   );
 }
 
-function PaymentQrCard({ order }) {
+export function PaymentQrCard({ order, amount: customAmount, transferCode: customCode, title = "Thanh toán qua mã QR" }) {
   const [copied, setCopied] = useState("");
   const codeRef = useRef(null);
-  const transferCode = `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
-  const canPay = Number.isSafeInteger(order.total) && order.total > 0
-    && !["OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status);
+  const amount = order ? order.total : customAmount;
+  const transferCode = customCode || `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
+  const canPay = Number.isSafeInteger(amount) && amount > 0
+    && (!order || !["OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status));
   const { bank, bankId, number, name } = transferAccount;
-  const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${order.total}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
+  const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
 
   async function copyCode() {
     try {
@@ -103,14 +104,14 @@ function PaymentQrCard({ order }) {
 
   return (
     <section className="payment-qr-card" aria-labelledby="payment-qr-title">
-      {canPay && <PaymentQrImage key={src} src={src} amount={order.total} transferCode={transferCode} />}
+      {canPay && <PaymentQrImage key={src} src={src} amount={amount} transferCode={transferCode} />}
       <div className="payment-qr-details">
-        <h2 id="payment-qr-title">Thanh toán qua mã QR</h2>
+        <h2 id="payment-qr-title">{title}</h2>
         {!canPay && <p>Đơn hàng hiện không thể thanh toán qua mã QR.</p>}
         <dl>
           <div><dt>Ngân hàng</dt><dd>{bank}</dd></div>
           <div><dt>Chủ tài khoản</dt><dd>{name}</dd></div>
-          <div><dt>Số tiền</dt><dd className="payment-qr-amount">{money(order.total)}</dd></div>
+          <div><dt>Số tiền</dt><dd className="payment-qr-amount">{money(amount)}</dd></div>
           <div><dt>Nội dung chuyển khoản</dt><dd><code ref={codeRef}>{transferCode}</code></dd></div>
         </dl>
         {canPay && <>
@@ -173,8 +174,28 @@ function OrderProgress({ value }) {
 
 export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
   const { data, error, loading, reload } = useResource(id ? `orders/${encodeURIComponent(id)}` : "orders", 12000);
+  const [confirmingId, setConfirmingId] = useState("");
+  const [confirmError, setConfirmError] = useState("");
+  const [confirmNotice, setConfirmNotice] = useState("");
   const order = data ?? ([403, 404].includes(error?.status) ? null : initialOrder);
   const rows = id ? (order ? [order] : []) : data ?? [];
+
+  async function confirmReceived(targetId) {
+    if (confirmingId) return;
+    setConfirmingId(targetId);
+    setConfirmError("");
+    setConfirmNotice("");
+    try {
+      await api(`orders/${encodeURIComponent(targetId)}/confirm-received`, "POST");
+      setConfirmNotice("Cảm ơn bạn! Đơn hàng đã được xác nhận nhận hàng thành công.");
+      reload();
+    } catch (e) {
+      setConfirmError(e.message);
+    } finally {
+      setConfirmingId("");
+    }
+  }
+
   return (
     <section className="orders-page">
       {id && <button className="back" onClick={onList}><Icon name="back" size={17} /> Đơn hàng của tôi</button>}
@@ -182,6 +203,8 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
         <h1>{id ? "Chi tiết đơn hàng" : "Đơn hàng của tôi"}</h1>
         {(data || order) && <button onClick={reload} disabled={loading}><Icon name="refresh" size={17} /> Làm mới</button>}
       </div>
+      {confirmNotice && <p role="status" className="success-note"><Icon name="check" size={18} /> {confirmNotice}</p>}
+      {confirmError && <p role="alert" className="alert">{confirmError}</p>}
       {error && <p role="alert" className="alert">
         {error.status === 404 ? "Không tìm thấy đơn hàng này." : error.message}{" "}
         <button onClick={reload}>Thử lại</button>
@@ -206,9 +229,22 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
           {id && <OrderMetadata order={order} />}
           <div className="heading order-footer">
             <span>Tổng đơn hàng <strong>{money(order.total)}</strong></span>
-            {!id && <button onClick={() => onOpen(order.id)} aria-label={`Xem chi tiết đơn ${order.id}`}>
-              Xem chi tiết <Icon name="arrow" size={16} />
-            </button>}
+            <div className="order-footer-actions">
+              {order.status === "DELIVERED" && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={confirmingId === order.id}
+                  onClick={() => confirmReceived(order.id)}
+                >
+                  <Icon name="check" size={16} />{" "}
+                  {confirmingId === order.id ? "Đang xác nhận…" : "Xác nhận đã nhận hàng"}
+                </button>
+              )}
+              {!id && <button onClick={() => onOpen(order.id)} aria-label={`Xem chi tiết đơn ${order.id}`}>
+                Xem chi tiết <Icon name="arrow" size={16} />
+              </button>}
+            </div>
           </div>
           {id && order.payment === "ONLINE" && <PaymentQrCard order={order} />}
         </article>
