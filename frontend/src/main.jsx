@@ -65,7 +65,7 @@ function App() {
   const { page, id } = route;
   const admin = user?.role === "admin";
   const staff = user?.role === "staff" || admin;
-  const privatePage = ["orders", "account", "admin", "bookstore"].includes(page);
+  const privatePage = page === "orders" || page === "account";
 
   const changeSession = useCallback((nextUser) => {
     activeUser.current = nextUser;
@@ -90,6 +90,8 @@ function App() {
     if (!user) return;
     function reauthenticate() {
       changeSession(null);
+      const currentPage = readRoute().page;
+      if (currentPage === "admin" || currentPage === "bookstore") return;
       setAuthMessage("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.");
       setAuthMode("login");
     }
@@ -193,7 +195,7 @@ function App() {
       await api("auth/logout", "POST");
       changeSession(null);
       setCartVersion((value) => value + 1);
-      if (["orders", "account", "admin", "bookstore"].includes(readRoute().page)) go(paths.shop);
+      if (["orders", "account"].includes(readRoute().page)) go(paths.shop);
     } catch (error) {
       setAppError(error.message);
     } finally {
@@ -222,6 +224,14 @@ function App() {
     }
   }
 
+  if (page === "admin") {
+    return <Admin catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />;
+  }
+
+  if (page === "bookstore") {
+    return <Bookstore catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />;
+  }
+
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
   return (
     <>
@@ -239,8 +249,8 @@ function App() {
               <button aria-current={page === "orders" ? "page" : undefined} onClick={() => go(paths.orders)}>Đơn hàng</button>
               <button aria-current={page === "account" ? "page" : undefined} onClick={() => go(paths.account)}>Tài khoản</button>
             </>}
-            {staff && <button aria-current={page === "bookstore" ? "page" : undefined} onClick={() => go(paths.bookstore)}>Nhà sách</button>}
-            {admin && <button aria-current={page === "admin" ? "page" : undefined} onClick={() => go(paths.admin)}>Quản trị</button>}
+            {staff && <button onClick={() => go(paths.bookstore)}>Nhà sách</button>}
+            {admin && <button onClick={() => go(paths.admin)}>Quản trị</button>}
           </nav>
           <HeaderSearch
             books={catalog.data ?? []}
@@ -282,7 +292,7 @@ function App() {
         {privatePage && !user && (
           <section className="panel access-panel empty-state">
             <span className="surface-icon"><Icon name="user" size={24} /></span>
-            <h1>{page === "orders" ? "Đơn hàng của tôi" : page === "account" ? "Tài khoản" : page === "bookstore" ? "Nhà sách Conan · Vận hành" : "Quản trị nhà sách"}</h1>
+            <h1>{page === "orders" ? "Đơn hàng của tôi" : "Tài khoản"}</h1>
             {user === undefined ? <p role="status">Đang kiểm tra phiên đăng nhập…</p> : <>
               <p>Đăng nhập để tiếp tục.</p>
               <button className="primary" onClick={() => openAuth("login")}>Đăng nhập</button>
@@ -292,20 +302,6 @@ function App() {
         {page === "orders" && user && <Orders key={id ?? "history"} id={id}
           onList={() => go(paths.orders)} onOpen={openOrder} onShop={() => go(paths.shop)} />}
         {page === "account" && user && <Account key={user.id} user={user} />}
-        {page === "bookstore" && staff && <Bookstore catalog={catalog} />}
-        {page === "bookstore" && user && !staff && <section className="panel access-panel empty-state">
-          <span className="surface-icon"><Icon name="user" size={24} /></span>
-          <h1>Nhà sách Conan · Vận hành</h1>
-          <p role="alert">Tài khoản của bạn không có quyền truy cập trang Nhà sách.</p>
-          <button onClick={() => go(paths.shop)}>Về kệ truyện</button>
-        </section>}
-        {page === "admin" && admin && <Admin catalog={catalog} user={user} />}
-        {page === "admin" && user && !admin && <section className="panel access-panel empty-state">
-          <span className="surface-icon"><Icon name="user" size={24} /></span>
-          <h1>Quản trị nhà sách</h1>
-          <p role="alert">Tài khoản của bạn không có quyền quản trị.</p>
-          <button onClick={() => go(paths.shop)}>Về kệ truyện</button>
-        </section>}
         {page === "missing" && <section className="panel access-panel empty-state">
           <span className="surface-icon"><Icon name="search" size={24} /></span>
           <h1>Không tìm thấy trang</h1>
@@ -315,16 +311,18 @@ function App() {
       <footer className="site-footer">
         <div className="footer-inner">
           <span><Icon name="book" size={19} /> Nhà sách Conan</span>
-          <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
+          <div className="footer-links">
+            <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
+            <a href={paths.bookstore}>Cổng Nhà sách</a>
+            <a href={paths.admin}>Cổng Quản trị</a>
+          </div>
         </div>
       </footer>
       {notice && <div role="status" className="toast"><Icon name="check" size={19} /> {notice}</div>}
-      {page !== "admin" && (
-        <button className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined} onClick={() => setChat((value) => !value)}>
-          <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
-        </button>
-      )}
-      {chat && page !== "admin" && (
+      <button className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined} onClick={() => setChat((value) => !value)}>
+        <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
+      </button>
+      {chat && (
         <AssistantChat
           close={() => setChat(false)}
           messages={chatMessages}

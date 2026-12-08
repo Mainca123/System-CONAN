@@ -35,6 +35,20 @@ public class AssistantController {
   }
 
   @GET
+  @Path("/settings")
+  @RolesAllowed("admin")
+  public AiSettingsResponse getSettings() {
+    return assistant.getSettings();
+  }
+
+  @PUT
+  @Path("/settings")
+  @RolesAllowed("admin")
+  public AiSettingsResponse updateSettings(@Valid AiSettingsRequest request) {
+    return assistant.updateSettings(request);
+  }
+
+  @GET
   @Path("/documents")
   @RolesAllowed("admin")
   public List<DocumentResponse> documents() {

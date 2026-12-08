@@ -10,6 +10,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -19,7 +20,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.jboss.logging.Logger;
+import vn.conan.common.config.AppConfig;
 import vn.conan.common.domain.BusinessException;
+import vn.conan.modules.assistant.api.AiSettingsRequest;
+import vn.conan.modules.assistant.api.AiSettingsResponse;
 import vn.conan.modules.assistant.api.AssistantAction;
 import vn.conan.modules.assistant.api.AssistantResponse;
 import vn.conan.modules.assistant.api.DocumentIdResponse;
@@ -27,7 +31,9 @@ import vn.conan.modules.assistant.api.DocumentRequest;
 import vn.conan.modules.assistant.api.DocumentResponse;
 import vn.conan.modules.assistant.api.QuestionRequest;
 import vn.conan.modules.assistant.domain.Document;
+import vn.conan.modules.assistant.domain.AiSettingsEntity;
 import vn.conan.modules.assistant.domain.KnowledgeSearch;
+import vn.conan.modules.assistant.infrastructure.AiSettingsRepository;
 import vn.conan.modules.assistant.infrastructure.AssistantThrottle;
 import vn.conan.modules.assistant.infrastructure.DocumentMapper;
 import vn.conan.modules.assistant.infrastructure.DocumentRepository;
@@ -74,11 +80,14 @@ public class AssistantServiceImpl implements AssistantService {
   private final AssistantThrottle throttle;
   private final MeterRegistry metrics;
   private final ObjectMapper json;
+  private final AiSettingsRepository settings;
+  private final AppConfig config;
 
   @Inject
   public AssistantServiceImpl(
       CatalogService catalog, DocumentRepository documents, DocumentMapper mapper,
-      LanguageModelClient model, AssistantThrottle throttle, MeterRegistry metrics, ObjectMapper json) {
+      LanguageModelClient model, AssistantThrottle throttle, MeterRegistry metrics, ObjectMapper json,
+      AiSettingsRepository settings, AppConfig config) {
     this.catalog = catalog;
     this.documents = documents;
     this.mapper = mapper;
@@ -86,10 +95,18 @@ public class AssistantServiceImpl implements AssistantService {
     this.throttle = throttle;
     this.metrics = metrics;
     this.json = json;
+    this.settings = settings;
+    this.config = config;
   }
 
   @Override
   public AssistantResponse ask(String client, String question, List<QuestionRequest.ChatTurn> history) {
+    RuntimeSettings runtimeSettings = effectiveSettings();
+    if (!runtimeSettings.enabled()) {
+      return record(new AssistantResponse(
+          "Tr\u1ee3 l\u00fd AI hi\u1ec7n \u0111ang t\u1ea1m b\u1ea3o tr\u00ec. B\u1ea1n vui l\u00f2ng s\u1eed d\u1ee5ng thanh t\u00ecm ki\u1ebfm ho\u1eb7c li\u00ean h\u1ec7 nh\u00e0 s\u00e1ch nh\u00e9.",
+          List.of(), "disabled", List.of()));
+    }
     String q = required(question, 600);
     throttle.check(client);
     String folded = fold(q);
@@ -132,8 +149,13 @@ public class AssistantServiceImpl implements AssistantService {
     var hits = KnowledgeSearch.search(q, knowledge);
 
     String systemPrompt = buildSystemPrompt(details, hits);
+    if (!runtimeSettings.systemNote().isBlank()) {
+      systemPrompt += "\n\nGHI CHÚ BỔ SUNG TỪ QUẢN TRỊ VIÊN:\n" + runtimeSettings.systemNote();
+    }
     try {
-      String raw = model.generate(systemPrompt, history, q);
+      String raw = model.generate(
+          systemPrompt, history, q, runtimeSettings.llmApiUrl(), runtimeSettings.llmApiKey(),
+          runtimeSettings.llmModel(), runtimeSettings.temperature(), runtimeSettings.maxTokens());
       if (!raw.isBlank()) {
         AssistantResponse parsed = parseModelResponse(raw, details, hits);
         if (parsed != null) return record(parsed);
@@ -148,6 +170,90 @@ public class AssistantServiceImpl implements AssistantService {
     AssistantResponse deterministic = deterministicFallback(q, normalized, books, details, hits);
     return record(deterministic);
   }
+
+  @Override
+  public AiSettingsResponse getSettings() {
+    return toResponse(effectiveSettings());
+  }
+
+  @Override
+  @Transactional
+  public AiSettingsResponse updateSettings(AiSettingsRequest request) {
+    if (request == null
+        || !Double.isFinite(request.temperature())
+        || request.temperature() < 0.0
+        || request.temperature() > 1.5
+        || request.maxTokens() < 64
+        || request.maxTokens() > 2000
+        || length(request.llmApiUrl()) > 500
+        || length(request.llmApiKey()) > 500
+        || length(request.llmModel()) > 120
+        || length(request.systemNote()) > 2000) {
+      throw new BusinessException(400, "Vui lòng kiểm tra cấu hình trợ lý AI đã nhập.");
+    }
+
+    AiSettingsEntity entity = settings.findById(AiSettingsEntity.SINGLETON_ID);
+    boolean isNew = entity == null;
+    if (isNew) {
+      entity = new AiSettingsEntity();
+      entity.setId(AiSettingsEntity.SINGLETON_ID);
+      entity.setLlmApiKey("");
+    }
+
+    entity.setEnabled(request.enabled());
+    entity.setLlmApiUrl(valueOrEmpty(request.llmApiUrl()));
+    if (request.llmApiKey() != null && !request.llmApiKey().isBlank()) {
+      entity.setLlmApiKey(request.llmApiKey().strip());
+    }
+    entity.setLlmModel(valueOrEmpty(request.llmModel()));
+    entity.setTemperature(request.temperature());
+    entity.setMaxTokens(request.maxTokens());
+    entity.setSystemNote(valueOrEmpty(request.systemNote()));
+    entity.setUpdatedAt(LocalDateTime.now());
+
+    if (isNew) settings.persist(entity);
+    return toResponse(effectiveSettings());
+  }
+
+  private RuntimeSettings effectiveSettings() {
+    AiSettingsEntity persisted = settings.findById(AiSettingsEntity.SINGLETON_ID);
+    AppConfig.Assistant defaults = config.assistant();
+    return new RuntimeSettings(
+        persisted == null || persisted.isEnabled(),
+        firstNonBlank(persisted == null ? null : persisted.getLlmApiUrl(), defaults.llmApiUrl().orElse("")),
+        firstNonBlank(persisted == null ? null : persisted.getLlmApiKey(), defaults.llmApiKey().orElse("")),
+        firstNonBlank(persisted == null ? null : persisted.getLlmModel(), defaults.llmModel()),
+        persisted == null ? 0.2 : persisted.getTemperature(),
+        persisted == null ? 500 : persisted.getMaxTokens(),
+        persisted == null ? "" : valueOrEmpty(persisted.getSystemNote()));
+  }
+
+  private static AiSettingsResponse toResponse(RuntimeSettings settings) {
+    return new AiSettingsResponse(
+        settings.enabled(), settings.llmApiUrl(), !settings.llmApiKey().isBlank(), settings.llmModel(),
+        settings.temperature(), settings.maxTokens(), settings.systemNote());
+  }
+
+  private static String firstNonBlank(String value, String fallback) {
+    return value == null || value.isBlank() ? fallback.strip() : value.strip();
+  }
+
+  private static String valueOrEmpty(String value) {
+    return value == null ? "" : value;
+  }
+
+  private static int length(String value) {
+    return value == null ? 0 : value.length();
+  }
+
+  private record RuntimeSettings(
+      boolean enabled,
+      String llmApiUrl,
+      String llmApiKey,
+      String llmModel,
+      double temperature,
+      int maxTokens,
+      String systemNote) {}
 
   @Override
   public List<DocumentResponse> documents() {

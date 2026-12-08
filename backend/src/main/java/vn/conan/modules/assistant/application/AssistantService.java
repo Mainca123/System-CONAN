@@ -1,6 +1,8 @@
 package vn.conan.modules.assistant.application;
 
 import java.util.List;
+import vn.conan.modules.assistant.api.AiSettingsRequest;
+import vn.conan.modules.assistant.api.AiSettingsResponse;
 import vn.conan.modules.assistant.api.AssistantResponse;
 import vn.conan.modules.assistant.api.DocumentIdResponse;
 import vn.conan.modules.assistant.api.DocumentRequest;
@@ -13,6 +15,10 @@ public interface AssistantService {
   }
 
   AssistantResponse ask(String client, String question, List<QuestionRequest.ChatTurn> history);
+
+  AiSettingsResponse getSettings();
+
+  AiSettingsResponse updateSettings(AiSettingsRequest request);
 
   List<DocumentResponse> documents();
 

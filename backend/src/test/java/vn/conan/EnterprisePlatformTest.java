@@ -116,6 +116,74 @@ class EnterprisePlatformTest {
   }
 
   @Test
+  void adminsCanManageLiveAssistantSettingsWithoutExposingTheApiKey() throws Exception {
+    String adminEmail = "ai-settings-admin@example.test";
+    String staffEmail = "ai-settings-staff@example.test";
+    String password = "AiSettingsPass@123";
+    String apiKey = "test-ai-key-must-not-leak";
+    auth.ensureAdmin(adminEmail, password, false);
+    auth.ensureStaff(staffEmail, password, false);
+
+    var adminLogin = callApi("POST", "/api/auth/login",
+        Map.of("email", adminEmail, "password", password), null);
+    assertEquals(200, adminLogin.statusCode());
+    String adminCookie = extractCookie(adminLogin);
+
+    var staffLogin = callApi("POST", "/api/auth/login",
+        Map.of("email", staffEmail, "password", password), null);
+    assertEquals(200, staffLogin.statusCode());
+    String staffCookie = extractCookie(staffLogin);
+
+    var current = callApi("GET", "/api/assistant/settings", null, adminCookie);
+    assertEquals(200, current.statusCode());
+
+    var update = callApi("PUT", "/api/assistant/settings", Map.of(
+        "enabled", true,
+        "llmApiUrl", "https://llm.example.test/v1",
+        "llmApiKey", apiKey,
+        "llmModel", "test-model",
+        "temperature", 0.4,
+        "maxTokens", 256,
+        "systemNote", "Test administrator note"), adminCookie);
+    assertEquals(200, update.statusCode());
+    var updatedSettings = json.readTree(update.body());
+    assertTrue(updatedSettings.path("hasApiKey").asBoolean());
+    assertFalse(updatedSettings.has("llmApiKey"));
+    assertFalse(update.body().contains(apiKey));
+
+    assertEquals(403, callApi("GET", "/api/assistant/settings", null, staffCookie).statusCode());
+
+    var disabled = callApi("PUT", "/api/assistant/settings", Map.of(
+        "enabled", false,
+        "llmApiUrl", "https://llm.example.test/v1",
+        "llmApiKey", "",
+        "llmModel", "test-model",
+        "temperature", 0.4,
+        "maxTokens", 256,
+        "systemNote", "Test administrator note"), adminCookie);
+    assertEquals(200, disabled.statusCode());
+    assertTrue(json.readTree(disabled.body()).path("hasApiKey").asBoolean());
+    try {
+      var answer = assistant.ask("ai-settings-test", "Xin chào");
+      assertEquals("disabled", answer.mode());
+      assertEquals(
+          "Trợ lý AI hiện đang tạm bảo trì. Bạn vui lòng sử dụng thanh tìm kiếm hoặc liên hệ nhà sách nhé.",
+          answer.answer());
+    } finally {
+      var restored = callApi("PUT", "/api/assistant/settings", Map.of(
+          "enabled", true,
+          "llmApiUrl", "https://llm.example.test/v1",
+          "llmApiKey", "",
+          "llmModel", "test-model",
+          "temperature", 0.4,
+          "maxTokens", 256,
+          "systemNote", "Test administrator note"), adminCookie);
+      assertEquals(200, restored.statusCode());
+      assertTrue(json.readTree(restored.body()).path("enabled").asBoolean());
+    }
+  }
+
+  @Test
   void enforcesThreeTierRbacAndAdminUserManagementLifecycle() throws Exception {
     String adminEmail = "rbac-admin@example.test";
     String staffEmail = "rbac-staff@example.test";

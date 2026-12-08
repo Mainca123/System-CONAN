@@ -26,7 +26,15 @@ public class LanguageModelClient {
   @Inject ObjectMapper json;
   @Inject AppConfig config;
 
-  public String generate(String systemPrompt, List<QuestionRequest.ChatTurn> history, String question)
+  public String generate(
+      String systemPrompt,
+      List<QuestionRequest.ChatTurn> history,
+      String question,
+      String llmApiUrl,
+      String llmApiKey,
+      String llmModel,
+      double temperature,
+      int maxTokens)
       throws IOException, InterruptedException {
     var messages = new ArrayList<Map<String, String>>();
     messages.add(Map.of("role", "system", "content", systemPrompt));
@@ -42,23 +50,29 @@ public class LanguageModelClient {
     messages.add(Map.of("role", "user", "content", question));
 
     var settings = config.assistant();
-    String external = settings.llmApiUrl().orElse("").strip();
+    String external = firstNonBlank(llmApiUrl, settings.llmApiUrl().orElse(""));
+    String apiKey = firstNonBlank(llmApiKey, settings.llmApiKey().orElse(""));
+    String model = firstNonBlank(llmModel, settings.llmModel());
     if (!external.isEmpty()) {
       var response = post(external.replaceAll("/+$", "") + "/chat/completions", Map.of(
-          "model", settings.llmModel(),
+          "model", model,
           "messages", messages,
-          "temperature", 0.2,
-          "max_tokens", 500,
+          "temperature", temperature,
+          "max_tokens", maxTokens,
           "stream", false),
-          settings.llmApiKey().filter(key -> !key.isBlank()));
+          apiKey.isBlank() ? Optional.empty() : Optional.of(apiKey));
       return response.path("choices").path(0).path("message").path("content").asText("").trim();
     }
     var response = post(settings.ollamaUrl().replaceAll("/+$", "") + "/api/chat", Map.of(
         "model", settings.ollamaModel(),
         "messages", messages,
         "stream", false,
-        "options", Map.of("temperature", 0.2, "num_predict", 300)), Optional.empty());
+      "options", Map.of("temperature", temperature, "num_predict", maxTokens)), Optional.empty());
     return response.path("message").path("content").asText("").trim();
+  }
+
+  private static String firstNonBlank(String value, String fallback) {
+    return value == null || value.isBlank() ? fallback.strip() : value.strip();
   }
 
   private JsonNode post(String url, Object payload, Optional<String> token)
