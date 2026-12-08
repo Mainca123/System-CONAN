@@ -284,7 +284,7 @@ export default function BookPreviewModal({ book, selectedVariant, onClose, onBuy
             />
           ))}
           <span className="book-progress-label">
-            Trang {activeIndex + 1} / {totalSpreads}
+            Cặp trang {activeIndex + 1} / {totalSpreads}
           </span>
         </div>
 
