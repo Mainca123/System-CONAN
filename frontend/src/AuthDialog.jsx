@@ -141,7 +141,7 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
               label="Mật khẩu"
               name="password"
               autoComplete={registering ? "new-password" : "current-password"}
-              minLength={registering ? 12 : undefined}
+              minLength={registering ? 8 : undefined}
             />
           )}
           {registering && (
@@ -149,7 +149,7 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
               label="Xác nhận mật khẩu"
               name="confirmPassword"
               autoComplete="new-password"
-              minLength={12}
+              minLength={8}
             />
           )}
           {resetting && (
@@ -158,18 +158,18 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
                 label="Mật khẩu mới"
                 name="newPassword"
                 autoComplete="new-password"
-                minLength={12}
+                minLength={8}
               />
               <PasswordField
                 label="Xác nhận mật khẩu mới"
                 name="confirmPassword"
                 autoComplete="new-password"
-                minLength={12}
+                minLength={8}
               />
             </>
           )}
           {(registering || resetting) && (
-            <p className="field-hint">Dùng ít nhất 12 ký tự cho mật khẩu.</p>
+            <p className="field-hint">Dùng ít nhất 8 ký tự cho mật khẩu.</p>
           )}
           {forgot && (
             <p className="field-hint">Nhập email đã đăng ký để tạo mã đặt lại mật khẩu 6 số (hiệu lực 15 phút).</p>

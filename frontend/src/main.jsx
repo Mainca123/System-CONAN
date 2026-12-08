@@ -274,7 +274,7 @@ function App() {
             onGenreChange={setSelectedGenre}
           />
         </div>
-        {page === "book" && <BookDetail key={id} id={id} onAdd={add} onCart={() => go(paths.cart)} onShop={() => go(paths.shop)} />}
+        {page === "book" && <BookDetail key={id} id={id} onAdd={add} onBuyNow={(book, variant, qty) => { add(book, variant, qty); go(paths.cart); }} onShop={() => go(paths.shop)} />}
         <Cart key={cartVersion} active={page === "cart"} items={cart} books={catalog.data ?? []} setItems={setCart} user={user}
           signIn={() => openAuth("login")} onShop={() => go(paths.shop)} onComplete={completed} />
         {privatePage && !user && (

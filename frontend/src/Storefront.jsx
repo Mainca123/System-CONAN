@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { money } from "./api";
 import BookCover from "./BookCover";
+import BookPreviewModal from "./BookPreviewModal";
 import Icon from "./Icon";
 import { useResource } from "./useResource";
 
@@ -82,12 +83,28 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
   );
 }
 
-export function BookDetail({ id, onAdd, onCart, onShop }) {
+export function BookDetail({ id, onAdd, onBuyNow, onShop }) {
   const { data: book, error, loading, reload } = useResource(`catalog/${encodeURIComponent(id)}`);
   const [variantId, setVariantId] = useState(null);
+  const [qty, setQty] = useState(1);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const variants = book?.variants ?? [];
   const selected = variants.find((item) => item.id === variantId)
     ?? variants.find((item) => item.available > 0) ?? variants[0];
+  const maxQty = selected?.available ? Math.min(99, selected.available) : 1;
+
+  useEffect(() => {
+    setQty(1);
+  }, [selected?.id]);
+
+  function updateQty(value) {
+    const parsed = Number.parseInt(value, 10);
+    if (Number.isNaN(parsed)) {
+      setQty(1);
+      return;
+    }
+    setQty(Math.max(1, Math.min(maxQty, parsed)));
+  }
 
   return (
     <>
@@ -96,7 +113,25 @@ export function BookDetail({ id, onAdd, onCart, onShop }) {
       {error && <p role="alert" className="alert">{error.message}{" "}<button onClick={reload}>Thử lại</button></p>}
       {book && (
         <div className="detail">
-          <BookCover book={book} size="detail" />
+          <div className="detail-media">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label={`Đọc thử 5 trang đầu của ${book.title}`}
+              onClick={() => setPreviewOpen(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setPreviewOpen(true);
+                }
+              }}
+            >
+              <BookCover book={book} size="detail" />
+            </div>
+            <button type="button" className="preview-trigger" onClick={() => setPreviewOpen(true)}>
+              <Icon name="book" size={18} /> Đọc thử 5 trang đầu
+            </button>
+          </div>
           <article className="detail-copy">
             <span className="product-genre">{book.genre}</span>
             <h1>{book.title}</h1>
@@ -116,16 +151,59 @@ export function BookDetail({ id, onAdd, onCart, onShop }) {
                     Tập {item.volume} · {item.edition}{item.available ? "" : " · Hết hàng"}
                   </option>)}
                 </select>
+                <div className="qty-field">
+                  <label htmlFor="book-qty">Số lượng</label>
+                  <div className="qty-stepper">
+                    <button
+                      type="button"
+                      aria-label="Giảm số lượng"
+                      disabled={!selected.available || qty <= 1}
+                      onClick={() => setQty((current) => Math.max(1, current - 1))}
+                    >
+                      −
+                    </button>
+                    <input
+                      id="book-qty"
+                      type="number"
+                      min="1"
+                      max={maxQty}
+                      value={qty}
+                      disabled={!selected.available}
+                      onChange={(event) => updateQty(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      aria-label="Tăng số lượng"
+                      disabled={!selected.available || qty >= maxQty}
+                      onClick={() => setQty((current) => Math.min(maxQty, current + 1))}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
                 <div className="actions">
-                  <button className="primary" disabled={!selected.available} onClick={() => onAdd(book, selected)}>
+                  <button className="primary" disabled={!selected.available} onClick={() => onAdd(book, selected, qty)}>
                     <Icon name="bag" size={19} /> Thêm vào giỏ
                   </button>
-                  <button onClick={onCart}>Xem giỏ hàng</button>
+                  <button className="buy-now" disabled={!selected.available} onClick={() => onBuyNow(book, selected, qty)}>
+                    Mua ngay <Icon name="arrow" size={18} />
+                  </button>
                 </div>
               </div>
             ) : <p>Bộ truyện hiện chưa có phiên bản nào được mở bán.</p>}
           </article>
         </div>
+      )}
+      {previewOpen && book && (
+        <BookPreviewModal
+          book={book}
+          selectedVariant={selected}
+          onClose={() => setPreviewOpen(false)}
+          onBuyNow={() => {
+            setPreviewOpen(false);
+            if (selected?.available) onBuyNow(book, selected, qty);
+          }}
+        />
       )}
     </>
   );

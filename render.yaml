@@ -36,6 +36,8 @@ services:
         sync: false
       - key: AUTH_ADMIN_PASSWORD
         sync: false
+      - key: AUTH_ADMIN_SYNC_PASSWORD
+        value: "false"
       - key: LLM_API_URL
         value: https://9router.mainca-it.duckdns.org/v1
       - key: LLM_API_KEY

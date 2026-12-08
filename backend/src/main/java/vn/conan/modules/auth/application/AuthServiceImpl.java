@@ -171,7 +171,7 @@ public class AuthServiceImpl implements AuthService {
 
   private static String hashNewPassword(String password) {
     if (!validPassword(password)) {
-      throw new BusinessException(400, "Mật khẩu phải có ít nhất 12 ký tự và tối đa 72 byte UTF-8.");
+      throw new BusinessException(400, "Mật khẩu phải có ít nhất 8 ký tự và tối đa 72 byte UTF-8.");
     }
     return BcryptUtil.bcryptHash(password, BCRYPT_COST);
   }
@@ -179,7 +179,7 @@ public class AuthServiceImpl implements AuthService {
   private static boolean validPassword(String password) {
     return password != null && password.length() <= 72
         && !password.isBlank()
-        && password.codePointCount(0, password.length()) >= 12
+        && password.codePointCount(0, password.length()) >= 8
         && password.getBytes(StandardCharsets.UTF_8).length <= 72
         && password.indexOf('\0') < 0;
   }
