@@ -44,14 +44,14 @@ public class OrdersController {
 
   @GET
   @Path("/admin")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public List<OrderResponse> admin() {
     return orders.adminList();
   }
 
   @PATCH
   @Path("/admin/{id}")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public void progress(@PathParam("id") String id, OrderStatusRequest request) {
     orders.progress(id, request == null ? null : request.status());
   }

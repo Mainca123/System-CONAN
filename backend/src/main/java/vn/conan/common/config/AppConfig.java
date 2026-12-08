@@ -26,6 +26,10 @@ public interface AppConfig {
     @WithDefault("false")
     boolean syncAdminPassword();
 
+    Optional<String> staffEmail();
+
+    Optional<String> staffPassword();
+
     @WithDefault("24H")
     Duration sessionLifetime();
   }

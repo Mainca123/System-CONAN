@@ -33,35 +33,35 @@ public class CatalogController {
   }
 
   @POST
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public BookDetailResponse create(@Valid BookRequest request) {
     return catalog.create(request);
   }
 
   @PUT
   @Path("/{id}")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public BookDetailResponse edit(@PathParam("id") int id, @Valid BookRequest request) {
     return catalog.edit(id, request);
   }
 
   @DELETE
   @Path("/{id}")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public void archive(@PathParam("id") int id) {
     catalog.archive(id);
   }
 
   @POST
   @Path("/{id}/variants")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public BookDetailResponse addVariant(@PathParam("id") int id, @Valid VariantRequest request) {
     return catalog.addVariant(id, request);
   }
 
   @POST
   @Path("/stock/{id}")
-  @RolesAllowed("admin")
+  @RolesAllowed({"admin", "staff"})
   public StockResponse stock(@PathParam("id") int id, StockAdjustmentRequest request) {
     return catalog.adjustStock(id, request);
   }

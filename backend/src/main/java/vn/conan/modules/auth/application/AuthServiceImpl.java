@@ -6,9 +6,7 @@ import io.quarkus.elytron.security.common.BcryptUtil;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
@@ -32,13 +30,11 @@ import vn.conan.modules.auth.infrastructure.UserSessionRepository;
 @ApplicationScoped
 public class AuthServiceImpl implements AuthService {
   private static final Logger LOG = Logger.getLogger(AuthServiceImpl.class);
-  private static final Pattern EMAIL = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[^\\s@]+");
   private static final Pattern RESET_CODE = Pattern.compile("\\d{6}");
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final Duration RESET_TTL = Duration.ofMinutes(15);
-  private static final int BCRYPT_COST = 12;
   private static final String DUMMY_HASH =
-      BcryptUtil.bcryptHash(UUID.randomUUID().toString(), BCRYPT_COST);
+      BcryptUtil.bcryptHash(UUID.randomUUID().toString(), AuthAccountSupport.BCRYPT_COST);
 
   @Inject UserRepository users;
   @Inject UserSessionService sessions;
@@ -51,19 +47,21 @@ public class AuthServiceImpl implements AuthService {
   public Grant register(RegistrationRequest request, String previousToken) {
     if (request == null) throw new BusinessException(400, "Vui lòng nhập thông tin đăng ký.");
     String name = required(request.displayName(), 100);
-    String email = normalizeEmail(request.email());
-    String hash = hashNewPassword(request.password());
-    UserEntity user = create(email, name, hash, "customer");
+    String email = AuthAccountSupport.normalizeEmail(request.email());
+    String hash = AuthAccountSupport.hashNewPassword(request.password());
+    UserEntity user = AuthAccountSupport.createUser(users, email, name, hash, "customer");
     return grant(user, previousToken);
   }
 
   @Override
   public Grant login(LoginRequest request, String previousToken) {
-    if (request == null || !validEmail(request.email()) || !validPassword(request.password())) {
+    if (request == null
+        || !AuthAccountSupport.validEmail(request.email())
+        || !AuthAccountSupport.validPassword(request.password())) {
       throw invalidLogin();
     }
 
-    var user = users.findByEmail(normalizeEmail(request.email())).orElse(null);
+    var user = users.findByEmail(AuthAccountSupport.normalizeEmail(request.email())).orElse(null);
     // Check a bcrypt hash for unknown accounts too.
     String hash = user == null ? DUMMY_HASH : user.getPasswordHash();
     if (!BcryptUtil.matches(request.password(), hash) || user == null || !user.isActive()) {
@@ -80,10 +78,10 @@ public class AuthServiceImpl implements AuthService {
   @Override
   @Transactional
   public MessageResponse requestPasswordReset(ForgotPasswordRequest request) {
-    if (request == null || !validEmail(request.email())) {
+    if (request == null || !AuthAccountSupport.validEmail(request.email())) {
       throw new BusinessException(400, "Email không hợp lệ.");
     }
-    String email = normalizeEmail(request.email());
+    String email = AuthAccountSupport.normalizeEmail(request.email());
     var user = users.findByEmail(email).orElse(null);
     if (user != null && user.isActive()) {
       resetTokens.deleteByUserId(user.getId());
@@ -99,15 +97,15 @@ public class AuthServiceImpl implements AuthService {
   @Override
   @Transactional
   public MessageResponse resetPassword(ResetPasswordRequest request) {
-    if (request == null || !validEmail(request.email()) || request.code() == null) {
+    if (request == null || !AuthAccountSupport.validEmail(request.email()) || request.code() == null) {
       throw new BusinessException(400, "Vui lòng nhập đầy đủ email, mã xác nhận và mật khẩu mới.");
     }
-    String email = normalizeEmail(request.email());
+    String email = AuthAccountSupport.normalizeEmail(request.email());
     String code = request.code().strip();
     if (!RESET_CODE.matcher(code).matches()) {
       throw new BusinessException(400, "Mã xác nhận gồm 6 chữ số.");
     }
-    String newHash = hashNewPassword(request.newPassword());
+    String newHash = AuthAccountSupport.hashNewPassword(request.newPassword());
     String tokenHash = SessionToken.hash(email + ":" + code);
     var user = resetTokens.findActiveUser(tokenHash, email, Instant.now())
         .orElseThrow(() -> new BusinessException(400, "Mã xác nhận không đúng hoặc đã hết hạn."));
@@ -125,63 +123,43 @@ public class AuthServiceImpl implements AuthService {
 
   @Transactional
   public void ensureAdmin(String address, String password, boolean syncPassword) {
-    String email = normalizeEmail(address);
-    var existing = users.findByEmail(email).orElse(null);
-    if (existing == null) {
-      create(email, "Quản trị nhà sách", hashNewPassword(password), "admin");
-    } else if (!"admin".equals(existing.getRole())) {
-      throw new IllegalStateException("AUTH_ADMIN_EMAIL already belongs to a non-admin account");
-    } else if (syncPassword) {
-      existing.setPasswordHash(hashNewPassword(password));
-      sessionRepo.deleteByUserId(existing.getId());
-      LOG.infof("Synchronized administrator password from AUTH_ADMIN_PASSWORD for %s", email);
-    }
+    ensureBootstrapAccount(address, password, syncPassword, "admin", "Quản trị nhà sách", "AUTH_ADMIN");
   }
 
-  private UserEntity create(String email, String name, String hash, String role) {
-    var user = new UserEntity(UUID.randomUUID().toString(), email, name, hash, role);
-    try {
-      users.persistAndFlush(user);
-      return user;
-    } catch (RuntimeException e) {
-      for (Throwable error = e; error != null; error = error.getCause()) {
-        if (error instanceof SQLException sql
-            && (sql.getErrorCode() == 1062 || "23505".equals(sql.getSQLState()))) {
-          throw new BusinessException(409, "Email đã được đăng ký.");
-        }
-      }
-      throw e;
+  @Transactional
+  public void ensureStaff(String address, String password) {
+    ensureStaff(address, password, false);
+  }
+
+  @Transactional
+  public void ensureStaff(String address, String password, boolean syncPassword) {
+    ensureBootstrapAccount(address, password, syncPassword, "staff", "Nhân viên nhà sách", "AUTH_STAFF");
+  }
+
+  private void ensureBootstrapAccount(
+      String address,
+      String password,
+      boolean syncPassword,
+      String role,
+      String displayName,
+      String envPrefix) {
+    String email = AuthAccountSupport.normalizeEmail(address);
+    var existing = users.findByEmail(email).orElse(null);
+    if (existing == null) {
+      AuthAccountSupport.createUser(
+          users, email, displayName, AuthAccountSupport.hashNewPassword(password), role);
+    } else if (!role.equals(existing.getRole())) {
+      throw new IllegalStateException(
+          envPrefix + "_EMAIL already belongs to a non-" + role + " account");
+    } else if (syncPassword) {
+      existing.setPasswordHash(AuthAccountSupport.hashNewPassword(password));
+      sessionRepo.deleteByUserId(existing.getId());
+      LOG.infof("Synchronized %s password from %s_PASSWORD for %s", role, envPrefix, email);
     }
   }
 
   private Grant grant(UserEntity user, String previousToken) {
     return new Grant(sessions.issue(user, previousToken), mapper.toResponse(user));
-  }
-
-  private static String normalizeEmail(String email) {
-    if (!validEmail(email)) throw new BusinessException(400, "Email không hợp lệ.");
-    return email.strip().toLowerCase(Locale.ROOT);
-  }
-
-  private static boolean validEmail(String email) {
-    if (email == null) return false;
-    String value = email.strip().toLowerCase(Locale.ROOT);
-    return value.length() <= 254 && EMAIL.matcher(value).matches();
-  }
-
-  private static String hashNewPassword(String password) {
-    if (!validPassword(password)) {
-      throw new BusinessException(400, "Mật khẩu phải có ít nhất 8 ký tự và tối đa 72 byte UTF-8.");
-    }
-    return BcryptUtil.bcryptHash(password, BCRYPT_COST);
-  }
-
-  private static boolean validPassword(String password) {
-    return password != null && password.length() <= 72
-        && !password.isBlank()
-        && password.codePointCount(0, password.length()) >= 8
-        && password.getBytes(StandardCharsets.UTF_8).length <= 72
-        && password.indexOf('\0') < 0;
   }
 
   private static BusinessException invalidLogin() {

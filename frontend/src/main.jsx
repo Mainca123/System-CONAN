@@ -5,7 +5,9 @@ import Account from "./Account";
 import Admin from "./Admin";
 import AssistantChat from "./AssistantChat";
 import AuthDialog from "./AuthDialog";
+import Bookstore from "./Bookstore";
 import Cart, { cartLimit } from "./Cart";
+import HeaderSearch from "./HeaderSearch";
 import Icon from "./Icon";
 import Orders from "./Orders";
 import { BookDetail, Storefront } from "./Storefront";
@@ -16,6 +18,7 @@ const paths = {
   shop: "/",
   orders: "/don-hang",
   account: "/tai-khoan",
+  bookstore: "/nha-sach",
   admin: "/quan-tri",
   cart: "/gio-hang",
 };
@@ -61,7 +64,8 @@ function App() {
   const catalog = useResource("catalog");
   const { page, id } = route;
   const admin = user?.role === "admin";
-  const privatePage = ["orders", "account", "admin"].includes(page);
+  const staff = user?.role === "staff" || admin;
+  const privatePage = ["orders", "account", "admin", "bookstore"].includes(page);
 
   const changeSession = useCallback((nextUser) => {
     activeUser.current = nextUser;
@@ -189,7 +193,7 @@ function App() {
       await api("auth/logout", "POST");
       changeSession(null);
       setCartVersion((value) => value + 1);
-      if (["orders", "account", "admin"].includes(readRoute().page)) go(paths.shop);
+      if (["orders", "account", "admin", "bookstore"].includes(readRoute().page)) go(paths.shop);
     } catch (error) {
       setAppError(error.message);
     } finally {
@@ -235,21 +239,19 @@ function App() {
               <button aria-current={page === "orders" ? "page" : undefined} onClick={() => go(paths.orders)}>Đơn hàng</button>
               <button aria-current={page === "account" ? "page" : undefined} onClick={() => go(paths.account)}>Tài khoản</button>
             </>}
+            {staff && <button aria-current={page === "bookstore" ? "page" : undefined} onClick={() => go(paths.bookstore)}>Nhà sách</button>}
             {admin && <button aria-current={page === "admin" ? "page" : undefined} onClick={() => go(paths.admin)}>Quản trị</button>}
           </nav>
-          <form className="header-search" role="search" onSubmit={(event) => { event.preventDefault(); goShelf(); }}>
-            <Icon name="search" size={18} />
-            <input
-              type="search"
-              placeholder="Tìm truyện, tác giả…"
-              aria-label="Tìm truyện"
-              value={searchQuery}
-              onChange={(event) => {
-                setSearchQuery(event.target.value);
-                if (page !== "shop") go(paths.shop);
-              }}
-            />
-          </form>
+          <HeaderSearch
+            books={catalog.data ?? []}
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onSubmit={(term) => {
+              setSearchQuery(term);
+              goShelf();
+            }}
+            onSelectBook={(bookId) => go(`/truyen/${bookId}`)}
+          />
           <div className="header-actions">
             {user ? <button className="header-link" disabled={logoutBusy} onClick={logout}>Đăng xuất</button> : <>
               <button className="header-link" disabled={user === undefined} onClick={() => openAuth("login")}>Đăng nhập</button>
@@ -280,7 +282,7 @@ function App() {
         {privatePage && !user && (
           <section className="panel access-panel empty-state">
             <span className="surface-icon"><Icon name="user" size={24} /></span>
-            <h1>{page === "orders" ? "Đơn hàng của tôi" : page === "account" ? "Tài khoản" : "Quản trị nhà sách"}</h1>
+            <h1>{page === "orders" ? "Đơn hàng của tôi" : page === "account" ? "Tài khoản" : page === "bookstore" ? "Nhà sách Conan · Vận hành" : "Quản trị nhà sách"}</h1>
             {user === undefined ? <p role="status">Đang kiểm tra phiên đăng nhập…</p> : <>
               <p>Đăng nhập để tiếp tục.</p>
               <button className="primary" onClick={() => openAuth("login")}>Đăng nhập</button>
@@ -290,7 +292,14 @@ function App() {
         {page === "orders" && user && <Orders key={id ?? "history"} id={id}
           onList={() => go(paths.orders)} onOpen={openOrder} onShop={() => go(paths.shop)} />}
         {page === "account" && user && <Account key={user.id} user={user} />}
-        {page === "admin" && admin && <Admin catalog={catalog} />}
+        {page === "bookstore" && staff && <Bookstore catalog={catalog} />}
+        {page === "bookstore" && user && !staff && <section className="panel access-panel empty-state">
+          <span className="surface-icon"><Icon name="user" size={24} /></span>
+          <h1>Nhà sách Conan · Vận hành</h1>
+          <p role="alert">Tài khoản của bạn không có quyền truy cập trang Nhà sách.</p>
+          <button onClick={() => go(paths.shop)}>Về kệ truyện</button>
+        </section>}
+        {page === "admin" && admin && <Admin catalog={catalog} user={user} />}
         {page === "admin" && user && !admin && <section className="panel access-panel empty-state">
           <span className="surface-icon"><Icon name="user" size={24} /></span>
           <h1>Quản trị nhà sách</h1>

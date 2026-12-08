@@ -15,14 +15,23 @@ public class AdminBootstrap {
   @Inject AuthServiceImpl auth;
 
   void start(@Observes StartupEvent ignored) {
-    var email = config.auth().adminEmail().filter(v -> !v.isBlank());
-    var password = config.auth().adminPassword().filter(v -> !v.isBlank());
-    if (email.isEmpty() && password.isEmpty()) return;
-    if (email.isEmpty() || password.isEmpty()) {
-      throw new IllegalStateException("Configure both AUTH_ADMIN_EMAIL and AUTH_ADMIN_PASSWORD");
+    var adminEmail = config.auth().adminEmail().filter(v -> !v.isBlank());
+    var adminPassword = config.auth().adminPassword().filter(v -> !v.isBlank());
+    if (adminEmail.isPresent() || adminPassword.isPresent()) {
+      if (adminEmail.isEmpty() || adminPassword.isEmpty()) {
+        throw new IllegalStateException("Configure both AUTH_ADMIN_EMAIL and AUTH_ADMIN_PASSWORD");
+      }
+      auth.ensureAdmin(adminEmail.get(), adminPassword.get(), config.auth().syncAdminPassword());
+      LOG.infof("Verified bootstrap administrator account: %s (syncPassword=%s)",
+          adminEmail.get(), config.auth().syncAdminPassword());
     }
-    auth.ensureAdmin(email.get(), password.get(), config.auth().syncAdminPassword());
-    LOG.infof("Verified bootstrap administrator account: %s (syncPassword=%s)",
-        email.get(), config.auth().syncAdminPassword());
+
+    var staffEmail = config.auth().staffEmail().filter(v -> !v.isBlank());
+    var staffPassword = config.auth().staffPassword().filter(v -> !v.isBlank());
+    if (staffEmail.isPresent() && staffPassword.isPresent()) {
+      auth.ensureStaff(staffEmail.get(), staffPassword.get(), config.auth().syncAdminPassword());
+      LOG.infof("Verified bootstrap staff account: %s (syncPassword=%s)",
+          staffEmail.get(), config.auth().syncAdminPassword());
+    }
   }
 }

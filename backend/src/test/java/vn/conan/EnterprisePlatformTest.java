@@ -10,9 +10,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import vn.conan.common.observability.RequestCorrelationFilter;
 import vn.conan.modules.assistant.application.AssistantService;
+import vn.conan.modules.auth.application.AuthServiceImpl;
 
 @QuarkusTest
 class EnterprisePlatformTest {
@@ -23,6 +25,7 @@ class EnterprisePlatformTest {
 
   @Inject ObjectMapper json;
   @Inject AssistantService assistant;
+  @Inject AuthServiceImpl auth;
 
   @Test
   void propagatesAndGeneratesRequestCorrelationHeader() throws Exception {
@@ -110,5 +113,108 @@ class EnterprisePlatformTest {
     assertEquals(1, addAction.volume());
     assertEquals(2, addAction.quantity());
     assertTrue(addAction.price() > 0 && addAction.available() > 0);
+  }
+
+  @Test
+  void enforcesThreeTierRbacAndAdminUserManagementLifecycle() throws Exception {
+    String adminEmail = "rbac-admin@example.test";
+    String staffEmail = "rbac-staff@example.test";
+    auth.ensureAdmin(adminEmail, "AdminPass@123", false);
+
+    var adminLogin = callApi("POST", "/api/auth/login",
+        Map.of("email", adminEmail, "password", "AdminPass@123"), null);
+    assertEquals(200, adminLogin.statusCode());
+    String adminId = json.readTree(adminLogin.body()).path("id").asText();
+    String adminCookie = extractCookie(adminLogin);
+
+    var selfDeactivate = callApi("PATCH", "/api/admin/users/" + adminId,
+        Map.of("active", false), adminCookie);
+    assertEquals(409, selfDeactivate.statusCode());
+
+    var selfDemote = callApi("PATCH", "/api/admin/users/" + adminId,
+        Map.of("role", "staff"), adminCookie);
+    assertEquals(409, selfDemote.statusCode());
+
+    var createdStaff = callApi("POST", "/api/admin/users", Map.of(
+        "email", staffEmail,
+        "displayName", "Nhân viên RBAC",
+        "password", "StaffPass@123",
+        "role", "staff"), adminCookie);
+    assertEquals(201, createdStaff.statusCode());
+    var staffJson = json.readTree(createdStaff.body());
+    String staffId = staffJson.path("id").asText();
+    assertFalse(staffId.isBlank());
+    assertEquals(staffEmail, staffJson.path("email").asText());
+    assertEquals("staff", staffJson.path("role").asText());
+    assertTrue(staffJson.path("active").asBoolean());
+    assertFalse(staffJson.has("passwordHash"));
+
+    var duplicate = callApi("POST", "/api/admin/users", Map.of(
+        "email", staffEmail,
+        "displayName", "Trùng email",
+        "password", "StaffPass@123",
+        "role", "staff"), adminCookie);
+    assertEquals(409, duplicate.statusCode());
+
+    var listed = callApi("GET", "/api/admin/users", null, adminCookie);
+    assertEquals(200, listed.statusCode());
+    var usersArray = json.readTree(listed.body());
+    assertTrue(usersArray.isArray());
+    boolean foundStaff = false;
+    for (var entry : usersArray) {
+      if (staffId.equals(entry.path("id").asText())) {
+        foundStaff = true;
+        assertEquals("staff", entry.path("role").asText());
+      }
+    }
+    assertTrue(foundStaff);
+
+    var staffLogin = callApi("POST", "/api/auth/login",
+        Map.of("email", staffEmail, "password", "StaffPass@123"), null);
+    assertEquals(200, staffLogin.statusCode());
+    String staffCookie = extractCookie(staffLogin);
+
+    assertEquals(200, callApi("GET", "/api/orders/admin", null, staffCookie).statusCode());
+    assertEquals(403, callApi("GET", "/api/admin/users", null, staffCookie).statusCode());
+
+    var reset = callApi("POST", "/api/admin/users/" + staffId + "/reset-password",
+        Map.of("newPassword", "NewStaffPass@456"), adminCookie);
+    assertEquals(200, reset.statusCode());
+
+    assertEquals(401, callApi("GET", "/api/orders/admin", null, staffCookie).statusCode());
+
+    var staffRelogin = callApi("POST", "/api/auth/login",
+        Map.of("email", staffEmail, "password", "NewStaffPass@456"), null);
+    assertEquals(200, staffRelogin.statusCode());
+    String newStaffCookie = extractCookie(staffRelogin);
+    assertEquals(200, callApi("GET", "/api/orders/admin", null, newStaffCookie).statusCode());
+
+    var deactivated = callApi("PATCH", "/api/admin/users/" + staffId,
+        Map.of("active", false), adminCookie);
+    assertEquals(200, deactivated.statusCode());
+    assertFalse(json.readTree(deactivated.body()).path("active").asBoolean());
+    assertEquals(401, callApi("GET", "/api/orders/admin", null, newStaffCookie).statusCode());
+  }
+
+  private HttpResponse<String> callApi(String method, String path, Object body, String cookie)
+      throws Exception {
+    var request = HttpRequest.newBuilder(root.resolve(path));
+    if (!"GET".equals(method)) {
+      request.header("X-Conan-Request", "1");
+    }
+    if (cookie != null) {
+      request.header("Cookie", cookie);
+    }
+    var payload = HttpRequest.BodyPublishers.noBody();
+    if (body != null) {
+      request.header("Content-Type", "application/json");
+      payload = HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body));
+    }
+    return client.send(request.method(method, payload).build(), HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static String extractCookie(HttpResponse<String> response) {
+    String header = response.headers().firstValue("Set-Cookie").orElseThrow();
+    return header.split(";", 2)[0];
   }
 }

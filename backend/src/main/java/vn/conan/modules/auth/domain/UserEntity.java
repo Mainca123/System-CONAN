@@ -35,8 +35,11 @@ public class UserEntity {
   public String getId() { return id; }
   public String getEmail() { return email; }
   public String getDisplayName() { return displayName; }
+  public void setDisplayName(String displayName) { this.displayName = displayName; }
   public String getPasswordHash() { return passwordHash; }
   public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
   public String getRole() { return role; }
+  public void setRole(String role) { this.role = role; }
   public boolean isActive() { return active; }
+  public void setActive(boolean active) { this.active = active; }
 }
