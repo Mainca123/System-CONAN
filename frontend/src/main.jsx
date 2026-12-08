@@ -195,7 +195,7 @@ function App() {
       await api("auth/logout", "POST");
       changeSession(null);
       setCartVersion((value) => value + 1);
-      if (["orders", "account"].includes(readRoute().page)) go(paths.shop);
+      if (["orders", "account", "admin", "bookstore"].includes(readRoute().page)) go(paths.shop);
     } catch (error) {
       setAppError(error.message);
     } finally {
@@ -249,8 +249,6 @@ function App() {
               <button aria-current={page === "orders" ? "page" : undefined} onClick={() => go(paths.orders)}>Đơn hàng</button>
               <button aria-current={page === "account" ? "page" : undefined} onClick={() => go(paths.account)}>Tài khoản</button>
             </>}
-            {staff && <button onClick={() => go(paths.bookstore)}>Nhà sách</button>}
-            {admin && <button onClick={() => go(paths.admin)}>Quản trị</button>}
           </nav>
           <HeaderSearch
             books={catalog.data ?? []}
@@ -311,11 +309,7 @@ function App() {
       <footer className="site-footer">
         <div className="footer-inner">
           <span><Icon name="book" size={19} /> Nhà sách Conan</span>
-          <div className="footer-links">
-            <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
-            <a href={paths.bookstore}>Cổng Nhà sách</a>
-            <a href={paths.admin}>Cổng Quản trị</a>
-          </div>
+          <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
         </div>
       </footer>
       {notice && <div role="status" className="toast"><Icon name="check" size={19} /> {notice}</div>}
@@ -335,6 +329,8 @@ function App() {
         onSwitch={setAuthMode} onSuccess={(nextUser) => {
           changeSession(nextUser);
           setAuthMode(null);
+          if (nextUser?.role === "admin") go(paths.admin);
+          else if (nextUser?.role === "staff") go(paths.bookstore);
         }} />}
     </>
   );
