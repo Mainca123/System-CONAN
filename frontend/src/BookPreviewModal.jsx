@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { getBookPreviewPages } from "./bookPreviews";
 import Icon from "./Icon";
 
-const TURN_DURATION_MS = 620;
+const TURN_DURATION_MS = 860;
 
 function resolvePageNumber(spreadIndex, isRight, page) {
   if (page?.pageLabel) return page.pageLabel;
