@@ -80,6 +80,10 @@ class EnterprisePlatformTest {
     assertEquals("greeting", greeting.mode());
     assertTrue(greeting.actions().isEmpty());
 
+    var typoRecommend = assistant.ask("test-smart-ai", "có những chuyện nào nổi");
+    assertEquals("clarify", typoRecommend.mode());
+    assertTrue(typoRecommend.answer().contains("Thư viện"));
+
     var offTopic = assistant.ask("test-smart-ai", "Thời tiết Hà Nội ngày mai thế nào?");
     assertEquals("off_topic", offTopic.mode());
     assertTrue(offTopic.actions().isEmpty());

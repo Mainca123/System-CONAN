@@ -42,11 +42,6 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
       <section className="catalogue" id="ke-truyen" tabIndex={-1} aria-labelledby="shelf-title">
         <div className="catalogue-heading">
           <h2 id="shelf-title">Kệ truyện</h2>
-          <div className="catalogue-search">
-            <Icon name="search" />
-            <input type="search" placeholder="Tìm truyện, tác giả…" aria-label="Tìm truyện"
-              value={activeQuery} onChange={(event) => setQuery(event.target.value)} />
-          </div>
         </div>
         {!!books.length && <div className="catalogue-toolbar">
           <div className="filters" role="group" aria-label="Lọc theo thể loại">

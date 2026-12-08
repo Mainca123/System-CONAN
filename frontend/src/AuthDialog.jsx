@@ -2,12 +2,51 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import Icon from "./Icon";
 
+function PasswordField({ label, name, autoComplete, minLength, maxLength = 72, required = true }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label>
+      {label}
+      <span className="password-field">
+        <input
+          name={name}
+          type={visible ? "text" : "password"}
+          autoComplete={autoComplete}
+          minLength={minLength}
+          maxLength={maxLength}
+          required={required}
+        />
+        <button
+          type="button"
+          className="password-toggle"
+          aria-label={visible ? `Ẩn ${label.toLowerCase()}` : `Hiện ${label.toLowerCase()}`}
+          aria-pressed={visible}
+          onClick={() => setVisible((v) => !v)}
+        >
+          <Icon name={visible ? "eyeOff" : "eye"} size={18} />
+        </button>
+      </span>
+    </label>
+  );
+}
+
 export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess }) {
   const dialog = useRef(null);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [resetEmail, setResetEmail] = useState("");
   const [busy, setBusy] = useState(false);
+
   const registering = mode === "register";
-  const title = registering ? "Đăng ký" : "Đăng nhập";
+  const forgot = mode === "forgot";
+  const resetting = mode === "reset";
+  const title = registering
+    ? "Đăng ký"
+    : forgot
+      ? "Quên mật khẩu"
+      : resetting
+        ? "Đặt lại mật khẩu"
+        : "Đăng nhập";
 
   useEffect(() => {
     dialog.current.showModal();
@@ -18,9 +57,38 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
     if (busy) return;
     const data = Object.fromEntries(new FormData(event.currentTarget));
     setError("");
+    setInfo("");
+
+    if (registering && data.password !== data.confirmPassword) {
+      setError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    if (resetting && data.newPassword !== data.confirmPassword) {
+      setError("Mật khẩu mới xác nhận không khớp.");
+      return;
+    }
+
     setBusy(true);
     try {
-      onSuccess(await api("auth/" + mode, "POST", data));
+      if (forgot) {
+        const res = await api("auth/forgot-password", "POST", { email: data.email });
+        setResetEmail(data.email.trim());
+        setInfo(res.message);
+        onSwitch("reset");
+      } else if (resetting) {
+        const res = await api("auth/reset-password", "POST", {
+          email: data.email,
+          code: data.code,
+          newPassword: data.newPassword,
+        });
+        setInfo(res.message);
+        onSwitch("login");
+      } else if (registering) {
+        const { confirmPassword: _, ...payload } = data;
+        onSuccess(await api("auth/register", "POST", payload));
+      } else {
+        onSuccess(await api("auth/login", "POST", data));
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -41,6 +109,7 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
         <h2 id="auth-title">{title}</h2>
       </div>
       {message && <p className="inline-error">{message}</p>}
+      {info && <p role="status" className="auth-notice">{info}</p>}
       {error && <p role="alert" className="alert">{error}</p>}
       <form className="auth-form" onSubmit={submit}>
         <fieldset disabled={busy}>
@@ -52,26 +121,79 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
           )}
           <label>
             Email
-            <input name="email" type="email" autoComplete="username" maxLength="254" required />
-          </label>
-          <label>
-            Mật khẩu
             <input
-              name="password"
-              type="password"
-              autoComplete={registering ? "new-password" : "current-password"}
-              minLength={registering ? 12 : undefined}
-              maxLength="72"
+              name="email"
+              type="email"
+              autoComplete="username"
+              maxLength="254"
+              defaultValue={resetting ? resetEmail : ""}
               required
             />
           </label>
-          {registering && <p className="field-hint">Dùng ít nhất 12 ký tự cho mật khẩu.</p>}
-          <button className="primary">{busy ? "Đang xử lý…" : title} <Icon name="arrow" size={18} /></button>
+          {resetting && (
+            <label>
+              Mã xác nhận (6 chữ số)
+              <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" placeholder="Ví dụ: 123456" required />
+            </label>
+          )}
+          {!forgot && !resetting && (
+            <PasswordField
+              label="Mật khẩu"
+              name="password"
+              autoComplete={registering ? "new-password" : "current-password"}
+              minLength={registering ? 12 : undefined}
+            />
+          )}
+          {registering && (
+            <PasswordField
+              label="Xác nhận mật khẩu"
+              name="confirmPassword"
+              autoComplete="new-password"
+              minLength={12}
+            />
+          )}
+          {resetting && (
+            <>
+              <PasswordField
+                label="Mật khẩu mới"
+                name="newPassword"
+                autoComplete="new-password"
+                minLength={12}
+              />
+              <PasswordField
+                label="Xác nhận mật khẩu mới"
+                name="confirmPassword"
+                autoComplete="new-password"
+                minLength={12}
+              />
+            </>
+          )}
+          {(registering || resetting) && (
+            <p className="field-hint">Dùng ít nhất 12 ký tự cho mật khẩu.</p>
+          )}
+          {forgot && (
+            <p className="field-hint">Nhập email đã đăng ký để tạo mã đặt lại mật khẩu 6 số (hiệu lực 15 phút).</p>
+          )}
+          <button className="primary">
+            {busy ? "Đang xử lý…" : forgot ? "Gửi mã xác nhận" : title} <Icon name="arrow" size={18} />
+          </button>
         </fieldset>
       </form>
-      <button className="text-button auth-switch" type="button" disabled={busy} onClick={() => onSwitch(registering ? "login" : "register")}>
-        {registering ? "Đã có tài khoản" : "Tạo tài khoản mới"} <Icon name="external" size={15} />
-      </button>
+      <div className="auth-links">
+        {mode === "login" && (
+          <button className="text-button auth-switch" type="button" disabled={busy} onClick={() => { setError(""); setInfo(""); onSwitch("forgot"); }}>
+            Quên mật khẩu?
+          </button>
+        )}
+        {forgot && (
+          <button className="text-button auth-switch" type="button" disabled={busy} onClick={() => { setError(""); onSwitch("reset"); }}>
+            Đã có mã xác nhận? Đặt lại mật khẩu
+          </button>
+        )}
+        <button className="text-button auth-switch" type="button" disabled={busy} onClick={() => { setError(""); onSwitch(mode === "login" ? "register" : "login"); }}>
+          {mode === "login" ? "Tạo tài khoản mới" : "Quay lại đăng nhập"} <Icon name="external" size={15} />
+        </button>
+      </div>
     </dialog>
   );
 }

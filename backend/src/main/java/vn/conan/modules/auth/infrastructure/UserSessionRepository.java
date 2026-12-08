@@ -16,4 +16,8 @@ public class UserSessionRepository implements PanacheRepositoryBase<UserSessionE
         """, hash, now)
         .firstResultOptional().map(UserSessionEntity::getUser);
   }
+
+  public long deleteByUserId(String userId) {
+    return delete("user.id = ?1", userId);
+  }
 }

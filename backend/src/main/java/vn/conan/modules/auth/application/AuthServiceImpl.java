@@ -7,26 +7,43 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.jboss.logging.Logger;
 import vn.conan.common.domain.BusinessException;
+import vn.conan.common.security.SessionToken;
+import vn.conan.modules.auth.api.ForgotPasswordRequest;
 import vn.conan.modules.auth.api.LoginRequest;
+import vn.conan.modules.auth.api.MessageResponse;
 import vn.conan.modules.auth.api.RegistrationRequest;
+import vn.conan.modules.auth.api.ResetPasswordRequest;
+import vn.conan.modules.auth.domain.PasswordResetTokenEntity;
 import vn.conan.modules.auth.domain.UserEntity;
 import vn.conan.modules.auth.infrastructure.AuthUserMapper;
+import vn.conan.modules.auth.infrastructure.PasswordResetTokenRepository;
 import vn.conan.modules.auth.infrastructure.UserRepository;
+import vn.conan.modules.auth.infrastructure.UserSessionRepository;
 
 @ApplicationScoped
 public class AuthServiceImpl implements AuthService {
+  private static final Logger LOG = Logger.getLogger(AuthServiceImpl.class);
   private static final Pattern EMAIL = Pattern.compile("[^\\s@]+@[^\\s@]+\\.[^\\s@]+");
+  private static final Pattern RESET_CODE = Pattern.compile("\\d{6}");
+  private static final SecureRandom RANDOM = new SecureRandom();
+  private static final Duration RESET_TTL = Duration.ofMinutes(15);
   private static final int BCRYPT_COST = 12;
   private static final String DUMMY_HASH =
       BcryptUtil.bcryptHash(UUID.randomUUID().toString(), BCRYPT_COST);
 
   @Inject UserRepository users;
   @Inject UserSessionService sessions;
+  @Inject UserSessionRepository sessionRepo;
+  @Inject PasswordResetTokenRepository resetTokens;
   @Inject AuthUserMapper mapper;
 
   @Override
@@ -60,14 +77,64 @@ public class AuthServiceImpl implements AuthService {
     sessions.revoke(token);
   }
 
+  @Override
+  @Transactional
+  public MessageResponse requestPasswordReset(ForgotPasswordRequest request) {
+    if (request == null || !validEmail(request.email())) {
+      throw new BusinessException(400, "Email không hợp lệ.");
+    }
+    String email = normalizeEmail(request.email());
+    var user = users.findByEmail(email).orElse(null);
+    if (user != null && user.isActive()) {
+      resetTokens.deleteByUserId(user.getId());
+      String code = String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
+      String hash = SessionToken.hash(email + ":" + code);
+      resetTokens.persist(new PasswordResetTokenEntity(hash, user, Instant.now().plus(RESET_TTL)));
+      LOG.warnf("[PASSWORD_RESET] email=%s code=%s (hiệu lực 15 phút)", email, code);
+    }
+    return new MessageResponse(
+        "Nếu email tồn tại, mã đặt lại mật khẩu 6 số (hiệu lực 15 phút) đã được tạo. Kiểm tra hộp thư hoặc liên hệ quản trị viên (log máy chủ) để nhận mã.");
+  }
+
+  @Override
+  @Transactional
+  public MessageResponse resetPassword(ResetPasswordRequest request) {
+    if (request == null || !validEmail(request.email()) || request.code() == null) {
+      throw new BusinessException(400, "Vui lòng nhập đầy đủ email, mã xác nhận và mật khẩu mới.");
+    }
+    String email = normalizeEmail(request.email());
+    String code = request.code().strip();
+    if (!RESET_CODE.matcher(code).matches()) {
+      throw new BusinessException(400, "Mã xác nhận gồm 6 chữ số.");
+    }
+    String newHash = hashNewPassword(request.newPassword());
+    String tokenHash = SessionToken.hash(email + ":" + code);
+    var user = resetTokens.findActiveUser(tokenHash, email, Instant.now())
+        .orElseThrow(() -> new BusinessException(400, "Mã xác nhận không đúng hoặc đã hết hạn."));
+    user.setPasswordHash(newHash);
+    resetTokens.deleteByUserId(user.getId());
+    sessionRepo.deleteByUserId(user.getId());
+    LOG.infof("Password reset completed for user %s", user.getId());
+    return new MessageResponse("Đã đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.");
+  }
+
   @Transactional
   public void ensureAdmin(String address, String password) {
+    ensureAdmin(address, password, false);
+  }
+
+  @Transactional
+  public void ensureAdmin(String address, String password, boolean syncPassword) {
     String email = normalizeEmail(address);
     var existing = users.findByEmail(email).orElse(null);
     if (existing == null) {
       create(email, "Quản trị nhà sách", hashNewPassword(password), "admin");
     } else if (!"admin".equals(existing.getRole())) {
       throw new IllegalStateException("AUTH_ADMIN_EMAIL already belongs to a non-admin account");
+    } else if (syncPassword) {
+      existing.setPasswordHash(hashNewPassword(password));
+      sessionRepo.deleteByUserId(existing.getId());
+      LOG.infof("Synchronized administrator password from AUTH_ADMIN_PASSWORD for %s", email);
     }
   }
 

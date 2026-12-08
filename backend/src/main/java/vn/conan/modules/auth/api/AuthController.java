@@ -53,6 +53,20 @@ public class AuthController {
     return Response.noContent().cookie(cookie("", 0)).header("Cache-Control", "no-store").build();
   }
 
+  @POST
+  @Path("/forgot-password")
+  public MessageResponse forgotPassword(ForgotPasswordRequest request) {
+    throttle.check(http.remoteAddress().host(), true);
+    return auth.requestPasswordReset(request);
+  }
+
+  @POST
+  @Path("/reset-password")
+  public MessageResponse resetPassword(ResetPasswordRequest request) {
+    throttle.check(http.remoteAddress().host(), false);
+    return auth.resetPassword(request);
+  }
+
   private Response session(Response.Status status, AuthService.Grant grant) {
     return Response.status(status).entity(grant.user())
         .cookie(cookie(grant.token(), (int) config.auth().sessionLifetime().toSeconds()))

@@ -21,7 +21,8 @@ public class AdminBootstrap {
     if (email.isEmpty() || password.isEmpty()) {
       throw new IllegalStateException("Configure both AUTH_ADMIN_EMAIL and AUTH_ADMIN_PASSWORD");
     }
-    auth.ensureAdmin(email.get(), password.get());
-    LOG.infof("Verified bootstrap administrator account: %s", email.get());
+    auth.ensureAdmin(email.get(), password.get(), config.auth().syncAdminPassword());
+    LOG.infof("Verified bootstrap administrator account: %s (syncPassword=%s)",
+        email.get(), config.auth().syncAdminPassword());
   }
 }

@@ -237,6 +237,19 @@ function App() {
             </>}
             {admin && <button aria-current={page === "admin" ? "page" : undefined} onClick={() => go(paths.admin)}>Quản trị</button>}
           </nav>
+          <form className="header-search" role="search" onSubmit={(event) => { event.preventDefault(); goShelf(); }}>
+            <Icon name="search" size={18} />
+            <input
+              type="search"
+              placeholder="Tìm truyện, tác giả…"
+              aria-label="Tìm truyện"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                if (page !== "shop") go(paths.shop);
+              }}
+            />
+          </form>
           <div className="header-actions">
             {user ? <button className="header-link" disabled={logoutBusy} onClick={logout}>Đăng xuất</button> : <>
               <button className="header-link" disabled={user === undefined} onClick={() => openAuth("login")}>Đăng nhập</button>
