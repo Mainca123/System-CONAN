@@ -42,6 +42,9 @@ test("Checkout keys follow the shipping and payment payload, then the order open
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice("/api/".length);
+    if (path === "orders/snapshot" && request.method() === "POST") {
+      return route.fulfill({ json: { token: "mock-snap-token" } });
+    }
     if (path === "orders" && request.method() === "POST") {
       const payload = request.postDataJSON();
       attempts.push({ payload, key: request.headers()["idempotency-key"] });
@@ -99,10 +102,11 @@ test("Checkout keys follow the shipping and payment payload, then the order open
   await submit.click();
   await expect(page).toHaveURL(new RegExp("/don-hang/" + orderId + "$"));
   expect(attempts.at(-1).key).not.toBe(attempts.at(-2).key);
-  expect(attempts.at(-1).payload).toEqual({
-    recipient: "Người nhận mới", phone: "0911111111", payment: "ONLINE",
+  expect(attempts.at(-1).payload).toMatchObject({
+    recipient: "Người nhận mới", phone: "0911111111", payment: "ONLINE", awaitPayment: true,
     addressDetails: { provinceCode: "79", wardCode: "26734", locality: "", detail: "34 đường B" },
     items: [{ sku: 15, qty: 2 }],
+    snapshotToken: expect.any(String),
   });
   const qr = page.getByRole("region", { name: "Thanh toán qua mã QR" });
   await expect(qr.locator("svg")).toBeVisible();

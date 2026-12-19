@@ -25,7 +25,7 @@ export async function ensureReaders(playwright, ...names) {
 export async function submitLogin(page, name) {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Email").fill(email(name));
-  await dialog.getByLabel("Mật khẩu").fill(password);
+  await dialog.getByLabel("Mật khẩu", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await expect(page.getByRole("button", { name: "Đăng xuất" })).toBeVisible();
 }

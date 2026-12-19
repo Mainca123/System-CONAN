@@ -11,7 +11,8 @@ test("Đăng ký và đăng xuất ngay trên trang nhà sách", async ({ page }
   const registration = page.getByRole("dialog");
   await registration.getByLabel("Tên hiển thị").fill("Bạn đọc mới");
   await registration.getByLabel("Email").fill("new-" + Date.now() + "@example.test");
-  await registration.getByLabel("Mật khẩu").fill(password);
+  await registration.getByLabel("Mật khẩu", { exact: true }).fill(password);
+  await registration.getByLabel("Xác nhận mật khẩu", { exact: true }).fill(password);
   await registration.getByRole("button", { name: "Đăng ký", exact: true }).click();
   await expect(page.getByRole("button", { name: "Đăng xuất" })).toBeVisible();
 
@@ -31,7 +32,7 @@ test("Giỏ khách và dữ liệu giao hàng được giữ khi đăng nhập l
   await page.goto("/");
   await page.getByRole("button", { name: "Bộ truyện nổi bật" }).click();
   await page.getByRole("button", { name: "Thêm vào giỏ" }).click();
-  await page.getByRole("button", { name: "Xem giỏ hàng" }).click();
+  await page.getByRole("button", { name: /Giỏ hàng/ }).click();
   await expect(page).toHaveURL(/\/gio-hang$/);
   await page.getByRole("button", { name: "Đăng nhập để đặt hàng" }).click();
   await submitLogin(page, "reader");
@@ -86,12 +87,12 @@ test("Mở trực tiếp bộ truyện, quay lại tìm kiếm và dùng trên m
   await page.getByRole("button", { name: "Khám phá kệ truyện", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Kệ truyện" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await page.getByRole("searchbox", { name: "Tìm truyện" }).fill("thu vien luc khong gio");
+  await page.getByRole("combobox", { name: "Tìm truyện" }).fill("thu vien luc khong gio");
   await page.getByRole("button", { name: /Thư viện lúc không giờ/ }).click();
   await expect(page).toHaveURL(/\/truyen\/\d+$/);
   await expect(page.getByRole("heading", { name: "Thư viện lúc không giờ", exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("searchbox", { name: "Tìm truyện" })).toHaveValue("thu vien luc khong gio");
+  await expect(page.getByRole("combobox", { name: "Tìm truyện" })).toHaveValue("thu vien luc khong gio");
   await page.goForward();
   await page.reload();
   await expect(page.getByRole("button", { name: "Thêm vào giỏ" })).toBeVisible();

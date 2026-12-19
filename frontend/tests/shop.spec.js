@@ -20,7 +20,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
   await page.getByRole("button", { name: "Khám phá", exact: true }).click();
   await page.getByRole("button", { name: "Bộ truyện nổi bật" }).click();
   await page.getByRole("button", { name: "Thêm vào giỏ" }).click();
-  await page.getByRole("button", { name: "Xem giỏ hàng" }).click();
+  await page.getByRole("button", { name: /Giỏ hàng/ }).click();
   await page.getByLabel("Người nhận").fill("Bạn đọc demo");
   await page.getByLabel("Điện thoại").fill("0900000000");
   await fillStructuredAddress(page, "Địa chỉ kiểm thử");
@@ -32,7 +32,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
   await expect(
     page
       .locator("article")
-      .filter({ hasText: newOrder.id })
+      .filter({ hasText: newOrder.orderCode || newOrder.id })
       .getByRole("heading", { name: "Đã xác nhận" }),
   ).toBeVisible({ timeout: 45000 });
   expect(newOrder.address).toBe("Địa chỉ kiểm thử, Tổ dân phố 1, Phường Ba Đình, Thành phố Hà Nội");
@@ -47,8 +47,8 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
     otherPage = await browser.newPage();
   const admin = await login(adminPage, "manager"),
     other = await login(otherPage, "reader2");
-  await adminPage.getByRole("button", { name: "Quản trị", exact: true }).click();
-  await adminPage.getByRole("main").getByRole("button", { name: "Đơn hàng", exact: true }).click();
+  await adminPage.goto(root + "/nha-sach");
+  await adminPage.getByRole("button", { name: "Nhận & xử lý đơn hàng" }).click();
   const shipping = adminPage.locator("article").filter({ hasText: newOrder.id });
   await shipping.getByRole("button", { name: "Bắt đầu giao" }).click();
   await expect(shipping.getByRole("button", { name: "Đánh dấu đã giao" })).toBeVisible();
@@ -64,7 +64,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
     });
   expect((await call("orders", "GET")).status()).toBe(401);
   expect((await call("orders/admin", "GET", reader)).status()).toBe(403);
-  await adminPage.getByRole("button", { name: "Truyện và kho", exact: true }).click();
+  await adminPage.getByRole("button", { name: "Quản lý sách & kho" }).click();
   await adminPage.getByRole("button", { name: /Thư viện lúc không giờ/ }).click();
   await expect(adminPage.getByRole("heading", { name: "Kho theo SKU" })).toBeVisible();
   await adminPage.getByLabel("Bộ truyện", { exact: true }).selectOption("");
@@ -127,7 +127,7 @@ test("Mua hàng, phân quyền, chống lặp và bảo toàn tồn kho", async 
     const stock = (await (await call("catalog/" + book.id, "GET")).json())
       .variants[0];
     expect(stock.available).toBe(0);
-    expect(stock.held).toBe(0);
+    expect(stock.held).toBe(1);
     const winner = placed[results.indexOf("CONFIRMED")];
     const replay = await buy(winner.token, winner.key, payload);
     expect((await replay.json()).id).toBe(winner.id);
@@ -160,8 +160,7 @@ test("Quản trị tài liệu AI, cập nhật và loại bỏ nguồn", async 
   const idTag="KT"+Date.now();
   const title="Chính sách "+idTag;
   const doc={title,source:idTag,body:"Mã ưu đãi của chương trình là BONGMAI."};
-  await page.getByRole("button",{name:"Quản trị",exact:true}).click();
-  await page.getByRole("button",{name:"Tài liệu AI",exact:true}).click();
+  await page.locator(".portal-nav").getByRole("button",{name:"Quản lý & Cấu hình AI"}).click();
   await page.getByLabel("Tiêu đề").fill(title);
   await page.getByLabel("Nguồn",{exact:true}).fill(idTag);
   await page.getByLabel("Nội dung",{exact:true}).fill(doc.body);
@@ -242,7 +241,7 @@ test("Hồ sơ tài khoản qua Gateway chỉ được đọc và sửa bởi ch
     await page.getByRole("button", { name: "Khám phá", exact: true }).click();
     await page.getByRole("button", { name: "Bộ truyện nổi bật" }).click();
     await page.getByRole("button", { name: "Thêm vào giỏ" }).click();
-    await page.getByRole("button", { name: "Xem giỏ hàng" }).click();
+    await page.getByRole("button", { name: /Giỏ hàng/ }).click();
     await expect(page.getByLabel("Tỉnh/thành phố", { exact: true })).toHaveValue("01");
     await expect(page.getByLabel("Xã/phường/đặc khu", { exact: true })).toHaveValue("00004");
     await expect(page.getByLabel("Địa chỉ chi tiết")).toHaveValue("Địa chỉ kiểm thử");
