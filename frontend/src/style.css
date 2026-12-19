@@ -2332,3 +2332,26 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
     animation-iteration-count: 1 !important;
   }
 }
+
+.price-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.price-original {
+  color: var(--ink-muted, #6f6a61);
+  font-size: 0.9em;
+  text-decoration: line-through;
+}
+
+.promo-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft, #f3e4d7);
+  color: var(--accent, #9a3412);
+  font-size: 0.78rem;
+  font-weight: 700;
+}

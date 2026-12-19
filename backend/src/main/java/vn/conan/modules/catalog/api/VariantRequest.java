@@ -15,4 +15,12 @@ public record VariantRequest(
     @Max(value = 100000000, message = "Giá tối đa 100.000.000 đ.")
     int price,
     @Min(value = 0, message = "Số lượng không được âm.")
-    int quantity) {}
+    int quantity,
+    @Min(value = 0, message = "Phần trăm giảm từ 0 đến 90.")
+    @Max(value = 90, message = "Phần trăm giảm tối đa 90%.")
+    Integer salePercent) {
+
+  public VariantRequest(int volume, String edition, int price, int quantity) {
+    this(volume, edition, price, quantity, 0);
+  }
+}

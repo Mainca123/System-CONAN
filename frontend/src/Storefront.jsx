@@ -82,7 +82,17 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
                 <strong className="tile-title">{book.title}</strong>
                 <span className="tile-author">{book.author}</span>
                 <span className="tile-footer">
-                  <strong>{book.price == null ? "Chưa mở bán" : money(book.price)}</strong>
+                  {book.price == null ? (
+                    <strong>Chưa mở bán</strong>
+                  ) : book.listPrice && book.listPrice > book.price ? (
+                    <span className="price-group">
+                      <strong>{money(book.price)}</strong>
+                      <del className="price-original">{money(book.listPrice)}</del>
+                      {book.salePercent ? <span className="promo-badge">-{book.salePercent}%</span> : null}
+                    </span>
+                  ) : (
+                    <strong>{money(book.price)}</strong>
+                  )}
                   <span className="tile-arrow"><Icon name="arrow" size={17} /></span>
                 </span>
                 {book.price != null && !book.available && <small className="stock-label">Tạm hết hàng</small>}
@@ -146,7 +156,19 @@ export function BookDetail({ id, onAdd, onBuyNow, onShop }) {
             {selected ? (
               <div className="purchase-panel">
                 <div className="purchase-summary">
-                  <strong>{money(selected.price)}</strong>
+                  <span className="price-group">
+                    <strong>{money(selected.price)}</strong>
+                    {selected.listPrice && selected.listPrice > selected.price && (
+                      <>
+                        <del className="price-original">{money(selected.listPrice)}</del>
+                        <span className="promo-badge">
+                          {selected.promotion?.name
+                            ? `${selected.promotion.name} (-${selected.savingsPercent}%)`
+                            : `-${selected.savingsPercent}%`}
+                        </span>
+                      </>
+                    )}
+                  </span>
                   <span className={`availability${selected.available ? "" : " unavailable"}`}>
                     <span aria-hidden="true" />{selected.available ? `Còn ${selected.available} cuốn` : "Hết hàng"}
                   </span>

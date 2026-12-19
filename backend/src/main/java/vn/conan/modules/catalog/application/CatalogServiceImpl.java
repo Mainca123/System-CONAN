@@ -4,21 +4,37 @@ import static vn.conan.common.domain.Validation.required;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import vn.conan.common.domain.BusinessException;
-import vn.conan.modules.catalog.api.BookRequest;
-import vn.conan.modules.catalog.api.StockAdjustmentRequest;
-import vn.conan.modules.catalog.api.VariantRequest;
 import vn.conan.modules.catalog.api.BookDetailResponse;
+import vn.conan.modules.catalog.api.BookRequest;
 import vn.conan.modules.catalog.api.BookSummaryResponse;
+import vn.conan.modules.catalog.api.StockAdjustmentRequest;
 import vn.conan.modules.catalog.api.StockResponse;
+import vn.conan.modules.catalog.api.VariantRequest;
+import vn.conan.modules.catalog.api.VariantResponse;
 import vn.conan.modules.catalog.domain.BookEntity;
+import vn.conan.modules.catalog.domain.PriceQuote;
+import vn.conan.modules.catalog.domain.PricingPolicy;
+import vn.conan.modules.catalog.domain.PromotionUsageEntity;
+import vn.conan.modules.catalog.domain.SkuEntity;
 import vn.conan.modules.catalog.infrastructure.CatalogMapper;
 import vn.conan.modules.catalog.infrastructure.CatalogRepository;
+import vn.conan.modules.catalog.infrastructure.PromotionCampaignRepository;
+import vn.conan.modules.catalog.infrastructure.PromotionMapper;
+import vn.conan.modules.catalog.infrastructure.PromotionUsageRepository;
 import vn.conan.modules.catalog.infrastructure.SkuRepository;
 
 @ApplicationScoped
@@ -27,7 +43,10 @@ public class CatalogServiceImpl implements CatalogService {
 
   private final CatalogRepository books;
   private final SkuRepository inventory;
+  private final PromotionCampaignRepository campaigns;
+  private final PromotionUsageRepository promotionUsages;
   private final CatalogMapper mapper;
+  private final PromotionMapper promotionMapper;
   private final Cache<String, List<BookSummaryResponse>> summaryCache = Caffeine.newBuilder()
       .expireAfterWrite(Duration.ofMinutes(2))
       .maximumSize(4)
@@ -38,20 +57,67 @@ public class CatalogServiceImpl implements CatalogService {
       .build();
 
   @Inject
-  public CatalogServiceImpl(CatalogRepository books, SkuRepository inventory, CatalogMapper mapper) {
+  public CatalogServiceImpl(
+      CatalogRepository books,
+      SkuRepository inventory,
+      PromotionCampaignRepository campaigns,
+      PromotionUsageRepository promotionUsages,
+      CatalogMapper mapper,
+      PromotionMapper promotionMapper) {
     this.books = books;
     this.inventory = inventory;
+    this.campaigns = campaigns;
+    this.promotionUsages = promotionUsages;
     this.mapper = mapper;
+    this.promotionMapper = promotionMapper;
   }
 
   @Override
   public List<BookSummaryResponse> list() {
     List<BookSummaryResponse> cached = summaryCache.getIfPresent(ALL_BOOKS_KEY);
     if (cached != null) return cached;
-    List<BookSummaryResponse> fresh = books.listSummaries().stream()
-        .map(row -> mapper.toSummary(row.book(), row.price(), row.available()))
-        .toList();
-    summaryCache.put(ALL_BOOKS_KEY, fresh);
+
+    Instant now = Instant.now();
+    List<BookEntity> activeBooks = books.list("active", Sort.by("id"), true);
+    List<PricingPolicy.CampaignSnapshot> running = runningCampaigns(now);
+    Map<Integer, List<SkuEntity>> skusByBook = new HashMap<>();
+    for (SkuEntity sku : inventory.listActiveBookVariants()) {
+      skusByBook.computeIfAbsent(sku.getBook().getId(), ignored -> new ArrayList<>()).add(sku);
+    }
+
+    List<BookSummaryResponse> fresh = new ArrayList<>(activeBooks.size());
+    for (BookEntity book : activeBooks) {
+      List<SkuEntity> variants = skusByBook.getOrDefault(book.getId(), List.of());
+      long available = variants.stream().mapToLong(SkuEntity::getAvailable).sum();
+      PricingPolicy.BookScope scope = scopeOf(book);
+      PriceQuote lowestQuote = null;
+      SkuEntity lowestSku = null;
+      for (SkuEntity sku : variants) {
+        PriceQuote quote = PricingPolicy.quote(
+            sku.getId(), sku.getPrice(), sku.getSalePercent(), scope, running, now);
+        if (lowestQuote == null
+            || Comparator.comparingInt(PriceQuote::effectivePrice).compare(quote, lowestQuote) < 0) {
+          lowestQuote = quote;
+          lowestSku = sku;
+        }
+      }
+      Integer price = lowestQuote == null ? null : lowestQuote.effectivePrice();
+      Integer listPrice = lowestQuote != null && lowestQuote.effectivePrice() < lowestQuote.listPrice()
+          ? lowestQuote.listPrice()
+          : null;
+      Integer salePercent = null;
+      if (lowestQuote != null && lowestQuote.savingsPercent() > 0) {
+        salePercent = lowestQuote.savingsPercent();
+      } else if (lowestSku != null && lowestSku.getSalePercent() > 0) {
+        salePercent = lowestSku.getSalePercent();
+      }
+      String promoName = lowestQuote != null && lowestQuote.promotion() != null
+          ? lowestQuote.promotion().name()
+          : null;
+      fresh.add(mapper.toSummary(book, price, available, listPrice, salePercent, promoName));
+    }
+
+    summaryCache.put(ALL_BOOKS_KEY, List.copyOf(fresh));
     return fresh;
   }
 
@@ -93,8 +159,10 @@ public class CatalogServiceImpl implements CatalogService {
   @Override
   @Transactional
   public BookDetailResponse addVariant(int id, VariantRequest request) {
+    int salePercent = request == null || request.salePercent() == null ? 0 : request.salePercent();
     if (request == null || request.volume() < 1 || request.quantity() < 0
-        || request.price() < 1 || request.price() > 100000000) {
+        || request.price() < 1 || request.price() > 100000000
+        || salePercent < 0 || salePercent > PricingPolicy.MAX_DISCOUNT_PERCENT) {
       throw new BusinessException(400, "Tập, giá hoặc số lượng không hợp lệ");
     }
     String edition = required(request.edition(), 80);
@@ -102,7 +170,7 @@ public class CatalogServiceImpl implements CatalogService {
     if (inventory.exists(id, request.volume(), edition)) {
       throw new BusinessException(409, "Phiên bản đã tồn tại");
     }
-    var variant = new VariantRequest(request.volume(), edition, request.price(), request.quantity());
+    var variant = new VariantRequest(request.volume(), edition, request.price(), request.quantity(), salePercent);
     inventory.persist(mapper.toEntity(book, variant));
     evictCache();
     return detailOf(book);
@@ -116,6 +184,10 @@ public class CatalogServiceImpl implements CatalogService {
     if (price != null && (price < 1 || price > 100000000)) {
       throw new BusinessException(400, "Giá không hợp lệ");
     }
+    Integer salePercent = request.salePercent();
+    if (salePercent != null && (salePercent < 0 || salePercent > PricingPolicy.MAX_DISCOUNT_PERCENT)) {
+      throw new BusinessException(400, "Phần trăm giảm phải từ 0 đến 90.");
+    }
     int bookId = inventory.bookIdsForSkus(List.of(id)).stream().findFirst()
         .orElseThrow(CatalogServiceImpl::notFound);
     books.lockActive(bookId).orElseThrow(CatalogServiceImpl::notFound);
@@ -126,8 +198,66 @@ public class CatalogServiceImpl implements CatalogService {
     }
     sku.setOnHand((int) quantity);
     if (price != null) sku.setPrice(price);
+    if (salePercent != null) sku.setSalePercent(salePercent);
     evictCache();
     return mapper.toStock(sku);
+  }
+
+  @Override
+  public Map<Integer, PriceQuote> quoteSkus(List<SkuEntity> skus) {
+    if (skus == null || skus.isEmpty()) return Map.of();
+    Instant now = Instant.now();
+    List<PricingPolicy.CampaignSnapshot> running = runningCampaigns(now);
+    Map<Integer, PriceQuote> quotes = new LinkedHashMap<>(skus.size());
+    for (SkuEntity sku : skus) {
+      PriceQuote quote = PricingPolicy.quote(
+          sku.getId(), sku.getPrice(), sku.getSalePercent(), scopeOf(sku.getBook()), running, now);
+      quotes.put(sku.getId(), quote);
+    }
+    return quotes;
+  }
+
+  @Override
+  @Transactional
+  public void claimPromotionsForOrder(
+      String orderId,
+      String owner,
+      Map<Integer, PriceQuote> quotes,
+      Map<Integer, Integer> quantities) {
+    if (quotes == null || quotes.isEmpty()) return;
+
+    record ClaimSummary(int version, int units, long discountAmount) {}
+    Map<Integer, ClaimSummary> byCampaign = new TreeMap<>();
+    for (var entry : quotes.entrySet()) {
+      PriceQuote quote = entry.getValue();
+      if (quote.promotion() == null) continue;
+      int qty = quantities.getOrDefault(entry.getKey(), 0);
+      if (qty <= 0) continue;
+      int campaignId = quote.promotion().campaignId();
+      long lineDiscount = (long) quote.promotionDiscount() * qty;
+      ClaimSummary prev = byCampaign.get(campaignId);
+      if (prev == null) {
+        byCampaign.put(campaignId, new ClaimSummary(quote.promotion().version(), qty, lineDiscount));
+      } else {
+        byCampaign.put(campaignId, new ClaimSummary(
+            prev.version(), prev.units() + qty, prev.discountAmount() + lineDiscount));
+      }
+    }
+
+    if (byCampaign.isEmpty()) return;
+    Instant now = Instant.now();
+    for (var entry : byCampaign.entrySet()) {
+      int campaignId = entry.getKey();
+      if (promotionUsages.existsForOrder(campaignId, orderId)) continue;
+      ClaimSummary claim = entry.getValue();
+      int updated = campaigns.claimUse(campaignId, claim.version(), now);
+      if (updated == 0) {
+        throw new BusinessException(409, "Chiến dịch khuyến mãi vừa thay đổi hoặc đã hết lượt sử dụng.");
+      }
+      promotionUsages.persist(new PromotionUsageEntity(
+          campaignId, orderId, owner, claim.units(), claim.discountAmount(), now));
+    }
+    evictCache();
   }
 
   @Override
@@ -136,8 +266,28 @@ public class CatalogServiceImpl implements CatalogService {
     detailCache.invalidateAll();
   }
 
+  private List<PricingPolicy.CampaignSnapshot> runningCampaigns(Instant now) {
+    return campaigns.findRunningWithTargets(now).stream()
+        .map(promotionMapper::toSnapshot)
+        .toList();
+  }
+
   private BookDetailResponse detailOf(BookEntity book) {
-    return mapper.toDetail(book, inventory.variants(book.getId()));
+    Instant now = Instant.now();
+    List<PricingPolicy.CampaignSnapshot> running = runningCampaigns(now);
+    PricingPolicy.BookScope scope = scopeOf(book);
+    List<VariantResponse> variants = inventory.variants(book.getId()).stream()
+        .map(sku -> {
+          PriceQuote quote = PricingPolicy.quote(
+              sku.getId(), sku.getPrice(), sku.getSalePercent(), scope, running, now);
+          return mapper.toVariant(sku, quote);
+        })
+        .toList();
+    return mapper.toDetail(book, variants);
+  }
+
+  private static PricingPolicy.BookScope scopeOf(BookEntity book) {
+    return new PricingPolicy.BookScope(book.getId(), book.getGenre(), book.getAuthor());
   }
 
   private static BookRequest validate(BookRequest book) {

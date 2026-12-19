@@ -10,6 +10,7 @@ import vn.conan.modules.orders.api.CheckoutRequest;
 import vn.conan.modules.orders.api.OrderLineResponse;
 import vn.conan.modules.orders.api.OrderResponse;
 import vn.conan.modules.orders.domain.PurchaseEntity;
+import vn.conan.modules.catalog.domain.PriceQuote;
 import vn.conan.modules.catalog.domain.SkuEntity;
 
 @Mapper(config = MappingConfig.class)
@@ -20,7 +21,11 @@ public interface OrderMapper {
   @Mapping(target = "sku", source = "sku.id")
   @Mapping(target = "qty", source = "quantity")
   @Mapping(target = "title", source = "sku.book.title")
-  OrderLineResponse toLine(SkuEntity sku, int quantity);
+  @Mapping(target = "price", source = "quote.effectivePrice")
+  @Mapping(target = "listPrice", source = "quote.listPrice")
+  @Mapping(target = "regularPrice", source = "quote.regularPrice")
+  @Mapping(target = "promotionId", expression = "java(quote.promotion() == null ? null : quote.promotion().campaignId())")
+  OrderLineResponse toLine(SkuEntity sku, int quantity, PriceQuote quote);
 
   @Mapping(target = "items", source = "items")
   @Mapping(target = "payment", source = "order.payment")

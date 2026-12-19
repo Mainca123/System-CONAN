@@ -25,6 +25,8 @@ public class SkuEntity {
   private String edition;
   @Column(nullable = false)
   private int price;
+  @Column(name = "sale_percent", nullable = false)
+  private int salePercent;
   @Column(name = "on_hand", nullable = false)
   private int onHand;
   @Column(nullable = false)
@@ -72,6 +74,14 @@ public class SkuEntity {
 
   public void setPrice(int price) {
     this.price = price;
+  }
+
+  public int getSalePercent() {
+    return salePercent;
+  }
+
+  public void setSalePercent(int salePercent) {
+    this.salePercent = salePercent;
   }
 
   public int getOnHand() {

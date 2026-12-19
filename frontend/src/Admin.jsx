@@ -10,6 +10,7 @@ const navItems = [
   { id: "overview", label: "Tổng quan hệ thống", icon: "layers" },
   { id: "accounts", label: "Quản lý tài khoản", icon: "user" },
   { id: "books", label: "Quản lý sách", icon: "book" },
+  { id: "promotions", label: "Quản lý khuyến mãi", icon: "spark" },
   { id: "ai", label: "Quản lý & Cấu hình AI", icon: "spark" },
 ];
 
@@ -615,6 +616,177 @@ function AiDocuments() {
   );
 }
 
+function PromotionManagement() {
+  const promotions = useResource("admin/promotions");
+  const { msg, error, busy, run, clear } = useAdminAction();
+  const [form, setForm] = useState(() => {
+    const now = new Date();
+    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    return {
+      name: "",
+      description: "",
+      discountType: "PERCENT",
+      discountValue: "10",
+      startAt: now.toISOString().slice(0, 16),
+      endAt: nextWeek.toISOString().slice(0, 16),
+      priority: "10",
+      usageLimit: "",
+      targetType: "BOOK",
+      targetValue: "1",
+    };
+  });
+
+  function updateField(key, value) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function createPromotion(event) {
+    event.preventDefault();
+    const targets = form.targetValue
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((targetValue) => ({ targetType: form.targetType, targetValue }));
+    run(async () => {
+      await api("admin/promotions", "POST", {
+        name: form.name.trim(),
+        description: form.description.trim(),
+        discountType: form.discountType,
+        discountValue: Number(form.discountValue),
+        startAt: new Date(form.startAt).toISOString(),
+        endAt: new Date(form.endAt).toISOString(),
+        priority: Number(form.priority) || 0,
+        usageLimit: form.usageLimit.trim() ? Number(form.usageLimit) : null,
+        targets,
+      });
+      setForm((current) => ({ ...current, name: "", description: "" }));
+      return "Đã tạo chiến dịch khuyến mãi ở trạng thái Nháp.";
+    }, promotions.reload);
+  }
+
+  function toggleStatus(item) {
+    const action = item.status === "ACTIVE" ? "pause" : "activate";
+    run(async () => {
+      await api(`admin/promotions/${item.id}/${action}`, "POST");
+      return action === "activate"
+        ? `Đã kích hoạt "${item.name}".`
+        : `Đã tạm dừng "${item.name}".`;
+    }, promotions.reload);
+  }
+
+  const list = promotions.data ?? [];
+
+  return (
+    <section className="portal-section portal-promotions" aria-label="Quản lý khuyến mãi" style={{ display: "grid", gap: 16 }}>
+      <ResourceError resource={promotions} />
+      {error && <p role="alert" className="alert">{error}</p>}
+      {msg && <p role="status" className="notice">{msg}</p>}
+
+      <section className="portal-card">
+        <h2>Tạo chiến dịch khuyến mãi</h2>
+        <form onSubmit={createPromotion} className="portal-form" style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+            <label>
+              Tên chiến dịch
+              <input value={form.name} onChange={(e) => { clear(); updateField("name", e.target.value); }} maxLength={150} required />
+            </label>
+            <label>
+              Loại giảm giá
+              <select value={form.discountType} onChange={(e) => updateField("discountType", e.target.value)}>
+                <option value="PERCENT">Phần trăm (%)</option>
+                <option value="FIXED_AMOUNT">Số tiền cố định (đ)</option>
+              </select>
+            </label>
+            <label>
+              Giá trị giảm
+              <input type="number" step="any" min="1" value={form.discountValue} onChange={(e) => updateField("discountValue", e.target.value)} required />
+            </label>
+            <label>
+              Độ ưu tiên (0–1000)
+              <input type="number" min="0" max="1000" value={form.priority} onChange={(e) => updateField("priority", e.target.value)} required />
+            </label>
+            <label>
+              Bắt đầu
+              <input type="datetime-local" value={form.startAt} onChange={(e) => updateField("startAt", e.target.value)} required />
+            </label>
+            <label>
+              Kết thúc
+              <input type="datetime-local" value={form.endAt} onChange={(e) => updateField("endAt", e.target.value)} required />
+            </label>
+            <label>
+              Giới hạn lượt (để trống = không giới hạn)
+              <input type="number" min="1" max="1000000" value={form.usageLimit} onChange={(e) => updateField("usageLimit", e.target.value)} />
+            </label>
+            <label>
+              Đối tượng áp dụng
+              <select value={form.targetType} onChange={(e) => updateField("targetType", e.target.value)}>
+                <option value="BOOK">Theo mã bộ truyện (ID)</option>
+                <option value="GENRE">Theo thể loại</option>
+                <option value="AUTHOR">Theo tác giả</option>
+              </select>
+            </label>
+            <label>
+              Giá trị đối tượng (phân cách dấu phẩy)
+              <input value={form.targetValue} onChange={(e) => updateField("targetValue", e.target.value)} required />
+            </label>
+          </div>
+          <label>
+            Mô tả
+            <input value={form.description} onChange={(e) => updateField("description", e.target.value)} maxLength={500} />
+          </label>
+          <div className="actions">
+            <button className="primary" type="submit" disabled={busy}>Tạo chiến dịch</button>
+          </div>
+        </form>
+      </section>
+
+      <section className="portal-card">
+        <div className="portal-card-head">
+          <h2>Danh sách chiến dịch ({list.length})</h2>
+          <button type="button" onClick={promotions.reload} disabled={promotions.loading}>
+            <Icon name="refresh" size={16} /> Làm mới
+          </button>
+        </div>
+        {!list.length ? <p>Chưa có chiến dịch khuyến mãi nào.</p> : (
+          <div className="portal-table-wrap">
+            <table className="portal-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Tên chiến dịch</th>
+                  <th>Mức giảm</th>
+                  <th>Trạng thái</th>
+                  <th>Lượt dùng</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((item) => (
+                  <tr key={item.id}>
+                    <td>#{item.id}</td>
+                    <td>
+                      <strong>{item.name}</strong>
+                      {item.description && <div><small>{item.description}</small></div>}
+                    </td>
+                    <td>{item.discountType === "PERCENT" ? `${item.discountValue}%` : `${item.discountValue} đ`}</td>
+                    <td><span className="badge">{item.effectiveStatus}</span></td>
+                    <td>{item.usedCount}{item.usageLimit != null ? ` / ${item.usageLimit}` : ""}</td>
+                    <td>
+                      <button type="button" disabled={busy} onClick={() => toggleStatus(item)}>
+                        {item.status === "ACTIVE" ? "Tạm dừng" : "Kích hoạt"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
 function AdminOverview({ users, settings, catalog, onTabChange }) {
   const list = Array.isArray(users.data) ? users.data : users.data?.items;
   const count = (role) => list?.filter((account) => account.role === role).length;
@@ -683,6 +855,7 @@ export default function Admin({ catalog, user, onAuthSuccess, onLogout, onGoStor
           <BookManager key={adminId} catalog={catalog} allowArchive={true} />
         </section>
       )}
+      {activeTab === "promotions" && <PromotionManagement key={adminId} />}
       {activeTab === "ai" && (
         <div className="portal-section portal-ai" key={adminId} style={{ display: "grid", gap: 16 }}>
           <AiSettings settings={settings} />

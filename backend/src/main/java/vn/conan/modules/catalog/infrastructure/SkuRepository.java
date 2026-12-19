@@ -13,6 +13,16 @@ public class SkuRepository implements PanacheRepositoryBase<SkuEntity, Integer> 
     return list("book.id", Sort.by("volume", "edition"), bookId);
   }
 
+  public List<SkuEntity> listActiveBookVariants() {
+    return getEntityManager().createQuery("""
+        select s from SkuEntity s
+        join fetch s.book b
+        where b.active = true
+        order by b.id asc, s.volume asc, s.edition asc
+        """, SkuEntity.class)
+        .getResultList();
+  }
+
   public boolean exists(int bookId, int volume, String edition) {
     return count("book.id = ?1 and volume = ?2 and edition = ?3", bookId, volume, edition) != 0;
   }

@@ -11,12 +11,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 import vn.conan.common.domain.BusinessException;
 import vn.conan.modules.address.application.AddressService;
 import vn.conan.modules.catalog.application.CatalogService;
+import vn.conan.modules.catalog.domain.PriceQuote;
 import vn.conan.modules.catalog.domain.SkuEntity;
 import vn.conan.modules.catalog.infrastructure.CatalogRepository;
 import vn.conan.modules.catalog.infrastructure.SkuRepository;
@@ -97,16 +100,28 @@ public class OrderServiceImpl implements OrderService {
       if (books.lockActive(bookId).isEmpty()) return outOfStock(order, requestedLines);
     }
 
-    var lines = new ArrayList<LockedLine>();
-    long total = 0;
+    var lockedSkus = new ArrayList<SkuEntity>();
+    var qtyBySku = new LinkedHashMap<Integer, Integer>();
     for (var line : checkout.items()) {
       var sku = inventory.lockStock(line.sku()).orElse(null);
       if (sku == null || sku.getAvailable() < line.qty()) {
         return outOfStock(order, requestedLines);
       }
-      total += (long) sku.getPrice() * line.qty();
-      lines.add(new LockedLine(sku, mapper.toLine(sku, line.qty())));
+      lockedSkus.add(sku);
+      qtyBySku.put(sku.getId(), line.qty());
     }
+
+    Map<Integer, PriceQuote> quotes = catalog.quoteSkus(lockedSkus);
+    var lines = new ArrayList<LockedLine>();
+    long total = 0;
+    for (var sku : lockedSkus) {
+      int qty = qtyBySku.get(sku.getId());
+      PriceQuote quote = quotes.get(sku.getId());
+      total += (long) quote.effectivePrice() * qty;
+      lines.add(new LockedLine(sku, mapper.toLine(sku, qty, quote)));
+    }
+
+    catalog.claimPromotionsForOrder(order.getId(), owner, quotes, qtyBySku);
 
     for (var line : lines) line.sku().sell(line.response().qty());
     var snapshot = lines.stream().map(LockedLine::response).toList();
