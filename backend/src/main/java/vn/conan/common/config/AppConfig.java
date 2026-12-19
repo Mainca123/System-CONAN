@@ -87,5 +87,7 @@ public interface AppConfig {
 
     @WithDefault("qwen2.5:0.5b")
     String ollamaModel();
+
+    Optional<String> ragApiUrl();
   }
 }

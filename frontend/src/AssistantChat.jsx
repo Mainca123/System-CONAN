@@ -27,6 +27,28 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
   const transcript = useRef(null);
 
   useEffect(() => {
+    let active = true;
+    if (messages.length > 0) return;
+    api("assistant/history").then((items) => {
+      if (!active || !Array.isArray(items) || !items.length) return;
+      setMessages(items.map((item) => (item.role === "user"
+        ? { question: item.content }
+        : { answer: item.content, sources: item.sources, mode: item.mode, actions: item.actions })));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  async function clearHistory() {
+    if (busy) return;
+    try {
+      await api("assistant/history", "DELETE");
+      setMessages([]);
+    } catch {
+      // Ignore transient errors
+    }
+  }
+
+  useEffect(() => {
     const current = transcript.current;
     if (current) current.scrollTop = current.scrollHeight;
   }, [messages, busy]);
@@ -67,9 +89,16 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
           <span className="surface-icon"><Icon name="spark" size={20} /></span>
           <h3 id="chat-title">Trợ lý Conan</h3>
         </div>
-        <button className="icon-button" aria-label="Đóng" onClick={close}>
-          <Icon name="close" size={19} />
-        </button>
+        <div style={{ display: "flex", gap: 4 }}>
+          {messages.length > 0 && (
+            <button className="icon-button" aria-label="Xóa lịch sử" title="Xóa lịch sử" onClick={clearHistory} disabled={busy}>
+              <Icon name="trash" size={18} />
+            </button>
+          )}
+          <button className="icon-button" aria-label="Đóng" onClick={close}>
+            <Icon name="close" size={19} />
+          </button>
+        </div>
       </div>
       <section className="chat-transcript" ref={transcript} aria-live="polite">
         {!messages.length && (

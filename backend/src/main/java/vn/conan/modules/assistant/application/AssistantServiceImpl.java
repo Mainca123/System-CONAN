@@ -10,12 +10,14 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.io.IOException;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -26,13 +28,17 @@ import vn.conan.modules.assistant.api.AiSettingsRequest;
 import vn.conan.modules.assistant.api.AiSettingsResponse;
 import vn.conan.modules.assistant.api.AssistantAction;
 import vn.conan.modules.assistant.api.AssistantResponse;
+import vn.conan.modules.assistant.api.ChatHistoryItemResponse;
 import vn.conan.modules.assistant.api.DocumentIdResponse;
 import vn.conan.modules.assistant.api.DocumentRequest;
 import vn.conan.modules.assistant.api.DocumentResponse;
 import vn.conan.modules.assistant.api.QuestionRequest;
-import vn.conan.modules.assistant.domain.Document;
+import vn.conan.modules.assistant.domain.AiChatHistoryEntity;
 import vn.conan.modules.assistant.domain.AiSettingsEntity;
+import vn.conan.modules.assistant.domain.Document;
 import vn.conan.modules.assistant.domain.KnowledgeSearch;
+import vn.conan.modules.assistant.domain.RagGroundingPolicy;
+import vn.conan.modules.assistant.infrastructure.AiChatHistoryRepository;
 import vn.conan.modules.assistant.infrastructure.AiSettingsRepository;
 import vn.conan.modules.assistant.infrastructure.AssistantThrottle;
 import vn.conan.modules.assistant.infrastructure.DocumentMapper;
@@ -81,13 +87,16 @@ public class AssistantServiceImpl implements AssistantService {
   private final MeterRegistry metrics;
   private final ObjectMapper json;
   private final AiSettingsRepository settings;
+  private final AiChatHistoryRepository chatHistory;
+  private final RagEnginePort ragEngine;
   private final AppConfig config;
 
   @Inject
   public AssistantServiceImpl(
       CatalogService catalog, DocumentRepository documents, DocumentMapper mapper,
       LanguageModelClient model, AssistantThrottle throttle, MeterRegistry metrics, ObjectMapper json,
-      AiSettingsRepository settings, AppConfig config) {
+      AiSettingsRepository settings, AiChatHistoryRepository chatHistory,
+      RagEnginePort ragEngine, AppConfig config) {
     this.catalog = catalog;
     this.documents = documents;
     this.mapper = mapper;
@@ -96,11 +105,75 @@ public class AssistantServiceImpl implements AssistantService {
     this.metrics = metrics;
     this.json = json;
     this.settings = settings;
+    this.chatHistory = chatHistory;
+    this.ragEngine = ragEngine;
     this.config = config;
   }
 
   @Override
+  @Transactional
   public AssistantResponse ask(String client, String question, List<QuestionRequest.ChatTurn> history) {
+    return askWithHistory(null, client, question, history);
+  }
+
+  @Override
+  @Transactional
+  public AssistantResponse askWithHistory(
+      String conversationKey, String client, String question, List<QuestionRequest.ChatTurn> history) {
+    AssistantResponse response = computeAsk(conversationKey, client, question, history);
+    if (conversationKey != null && !conversationKey.isBlank() && question != null && !question.isBlank()) {
+      Instant now = Instant.now();
+      chatHistory.persist(new AiChatHistoryEntity(
+          conversationKey, "user", question.strip(), null, 1.0, now));
+      String responseJson = null;
+      try {
+        responseJson = json.writeValueAsString(response);
+      } catch (IOException ignored) {
+        // Keep responseJson nullable if serialization fails
+      }
+      double confidence = "disabled".equals(response.mode()) || "excerpt".equals(response.mode()) ? 0.5 : 1.0;
+      chatHistory.persist(new AiChatHistoryEntity(
+          conversationKey, "assistant", response.answer(), responseJson, confidence, now.plusMillis(1)));
+    }
+    return response;
+  }
+
+  @Override
+  @Transactional
+  public List<ChatHistoryItemResponse> history(String conversationKey) {
+    if (conversationKey == null || conversationKey.isBlank()) return List.of();
+    List<AiChatHistoryEntity> rows = chatHistory.findActiveByConversation(conversationKey);
+    List<ChatHistoryItemResponse> items = new ArrayList<>(rows.size());
+    for (AiChatHistoryEntity row : rows) {
+      List<String> sources = null;
+      String mode = null;
+      List<AssistantAction> actions = null;
+      if (row.getResponseJson() != null && !row.getResponseJson().isBlank()) {
+        try {
+          AssistantResponse parsed = json.readValue(row.getResponseJson(), AssistantResponse.class);
+          sources = parsed.sources();
+          mode = parsed.mode();
+          actions = parsed.actions();
+        } catch (IOException ignored) {
+          // Fallback to content-only
+        }
+      }
+      items.add(new ChatHistoryItemResponse(
+          row.getId(), row.getRole(), row.getContent(), sources, mode, actions, row.getCreatedAt()));
+    }
+    return items;
+  }
+
+  @Override
+  @Transactional
+  public void clearHistory(String conversationKey) {
+    if (conversationKey != null && !conversationKey.isBlank()) {
+      chatHistory.archiveConversation(conversationKey, Instant.now().toEpochMilli());
+    }
+  }
+
+  private AssistantResponse computeAsk(
+      String conversationKey, String client, String question, List<QuestionRequest.ChatTurn> history) {
     RuntimeSettings runtimeSettings = effectiveSettings();
     if (!runtimeSettings.enabled()) {
       return record(new AssistantResponse(
@@ -141,6 +214,29 @@ public class AssistantServiceImpl implements AssistantService {
     }
 
     var details = loadCatalogDetails(books);
+
+    // Optional external FastAPI RAG microservice via RagEnginePort (with Post-response Grounding)
+    Optional<RagEnginePort.RagReply> externalReply = ragEngine.chat(
+        conversationKey == null || conversationKey.isBlank() ? "CLIENT:" + client : conversationKey,
+        q,
+        history);
+    if (externalReply.isPresent()) {
+      RagEnginePort.RagReply reply = externalReply.get();
+      List<AssistantAction> mappedActions = new ArrayList<>();
+      for (RagEnginePort.RecommendedItem item : reply.recommendations()) {
+        if (item.variantId() != null) {
+          mappedActions.add(AssistantAction.addToCart(
+              item.bookId(), "", item.variantId(), 1, "", item.claimedPrice() == null ? 0 : item.claimedPrice(),
+              item.claimedAvailable() == null ? 1 : item.claimedAvailable(), 1));
+        } else {
+          mappedActions.add(AssistantAction.openBook(item.bookId(), ""));
+        }
+      }
+      AssistantResponse rawExt = new AssistantResponse(
+          reply.answer(), reply.sources(), mappedActions.isEmpty() ? "rag" : "action", mappedActions);
+      return record(RagGroundingPolicy.ground(rawExt, details));
+    }
+
     var knowledge = new ArrayList<Document>();
     for (var doc : documents.listById()) {
       knowledge.add(new Document(doc.getTitle(), doc.getSource(), doc.getBody()));
@@ -158,7 +254,7 @@ public class AssistantServiceImpl implements AssistantService {
           runtimeSettings.llmModel(), runtimeSettings.temperature(), runtimeSettings.maxTokens());
       if (!raw.isBlank()) {
         AssistantResponse parsed = parseModelResponse(raw, details, hits);
-        if (parsed != null) return record(parsed);
+        if (parsed != null) return record(RagGroundingPolicy.ground(parsed, details));
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -168,7 +264,7 @@ public class AssistantServiceImpl implements AssistantService {
 
     // Deterministic fallback when LLM is unreachable or returns malformed output.
     AssistantResponse deterministic = deterministicFallback(q, normalized, books, details, hits);
-    return record(deterministic);
+    return record(RagGroundingPolicy.ground(deterministic, details));
   }
 
   @Override

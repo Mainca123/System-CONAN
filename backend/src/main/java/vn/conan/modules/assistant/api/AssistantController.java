@@ -1,5 +1,6 @@
 package vn.conan.modules.assistant.api;
 
+import io.quarkus.security.identity.SecurityIdentity;
 import io.vertx.core.http.HttpServerRequest;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.inject.Inject;
@@ -8,6 +9,7 @@ import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import java.util.List;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
+import vn.conan.common.security.CurrentUser;
 import vn.conan.modules.assistant.application.AssistantService;
 
 @Path("/api/assistant")
@@ -17,21 +19,51 @@ import vn.conan.modules.assistant.application.AssistantService;
 public class AssistantController {
   private final AssistantService assistant;
   private final HttpServerRequest http;
+  private final CurrentUser currentUser;
+  private final SecurityIdentity identity;
 
   @Inject
-  public AssistantController(AssistantService assistant, HttpServerRequest http) {
+  public AssistantController(
+      AssistantService assistant,
+      HttpServerRequest http,
+      CurrentUser currentUser,
+      SecurityIdentity identity) {
     this.assistant = assistant;
     this.http = http;
+    this.currentUser = currentUser;
+    this.identity = identity;
   }
 
   @POST
   @Path("/ask")
   public AssistantResponse ask(@Valid QuestionRequest request) {
     String client = http.remoteAddress() == null ? "local" : http.remoteAddress().host();
+    String convKey = conversationKey(client);
     if (request == null) {
-      return assistant.ask(client, null, List.of());
+      return assistant.askWithHistory(convKey, client, null, List.of());
     }
-    return assistant.ask(client, request.question(), request.history());
+    return assistant.askWithHistory(convKey, client, request.question(), request.history());
+  }
+
+  @GET
+  @Path("/history")
+  public List<ChatHistoryItemResponse> history() {
+    String client = http.remoteAddress() == null ? "local" : http.remoteAddress().host();
+    return assistant.history(conversationKey(client));
+  }
+
+  @DELETE
+  @Path("/history")
+  public void clearHistory() {
+    String client = http.remoteAddress() == null ? "local" : http.remoteAddress().host();
+    assistant.clearHistory(conversationKey(client));
+  }
+
+  private String conversationKey(String client) {
+    if (identity != null && !identity.isAnonymous()) {
+      return "USER:" + currentUser.subject();
+    }
+    return "CLIENT:" + client;
   }
 
   @GET

@@ -16,6 +16,7 @@ const navItems = [
   { id: "vouchers", label: "Quản lý Voucher", icon: "bag" },
   { id: "reconciliation", label: "Đối soát thanh toán", icon: "bag" },
   { id: "returns", label: "Yêu cầu hoàn trả", icon: "refresh" },
+  { id: "business-ai", label: "Trợ lý kinh doanh", icon: "spark" },
   { id: "ai", label: "Quản lý & Cấu hình AI", icon: "spark" },
 ];
 
@@ -809,6 +810,96 @@ function VoucherManagement() {
   );
 }
 
+function BusinessAssistantPanel() {
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState(null);
+  const starters = [
+    "Thống kê doanh thu hiện tại",
+    "Phân bố trạng thái đơn hàng",
+    "Kiểm tra tồn kho sắp hết",
+    "Tình trạng đối soát thanh toán",
+  ];
+
+  async function ask(text) {
+    const q = text.trim();
+    if (!q || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api("admin/assistant/ask", "POST", { question: q });
+      setResult(res);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    ask(question);
+  }
+
+  const metrics = result?.metrics ? Object.entries(result.metrics) : [];
+
+  return (
+    <section className="portal-card" aria-label="Trợ lý kinh doanh">
+      <h2>Trợ lý phân tích kinh doanh (Read-only)</h2>
+      <div className="filters" style={{ marginBottom: 12 }}>
+        {starters.map((s) => (
+          <button key={s} type="button" onClick={() => { setQuestion(s); ask(s); }} disabled={busy}>
+            {s}
+          </button>
+        ))}
+      </div>
+      <form onSubmit={submit} className="portal-form" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <input
+          aria-label="Câu hỏi số liệu kinh doanh"
+          placeholder="Hỏi về doanh thu, đơn hàng, tồn kho, đối soát…"
+          maxLength={500}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          style={{ flex: 1 }}
+        />
+        <button className="primary" type="submit" disabled={busy || !question.trim()}>
+          {busy ? "Đang tra…" : "Phân tích"}
+        </button>
+      </form>
+      {error && <p role="alert" className="alert">{error}</p>}
+      {result && (
+        <div style={{ display: "grid", gap: 12 }}>
+          <p role="status" className={result.refused ? "alert" : "notice"}>
+            <span className="badge" style={{ marginRight: 8 }}>{result.intent}</span>
+            {result.answer}
+          </p>
+          {metrics.length > 0 && (
+            <div className="portal-table-wrap">
+              <table className="portal-table">
+                <thead>
+                  <tr>
+                    <th>Chỉ số</th>
+                    <th>Giá trị</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.map(([key, val]) => (
+                    <tr key={key}>
+                      <td><strong>{key}</strong></td>
+                      <td>{String(val)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function StockLogsPanel() {
   const logs = useResource("catalog/stock-logs?limit=50");
   const list = logs.data ?? [];
@@ -1110,6 +1201,11 @@ export default function Admin({ catalog, user, onAuthSuccess, onLogout, onGoStor
       {activeTab === "returns" && (
         <section className="portal-section" aria-label="Yêu cầu hoàn trả">
           <ReturnsPanel key={adminId} />
+        </section>
+      )}
+      {activeTab === "business-ai" && (
+        <section className="portal-section" aria-label="Trợ lý kinh doanh">
+          <BusinessAssistantPanel key={adminId} />
         </section>
       )}
       {activeTab === "ai" && (

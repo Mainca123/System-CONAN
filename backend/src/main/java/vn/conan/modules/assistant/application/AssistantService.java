@@ -4,6 +4,7 @@ import java.util.List;
 import vn.conan.modules.assistant.api.AiSettingsRequest;
 import vn.conan.modules.assistant.api.AiSettingsResponse;
 import vn.conan.modules.assistant.api.AssistantResponse;
+import vn.conan.modules.assistant.api.ChatHistoryItemResponse;
 import vn.conan.modules.assistant.api.DocumentIdResponse;
 import vn.conan.modules.assistant.api.DocumentRequest;
 import vn.conan.modules.assistant.api.DocumentResponse;
@@ -15,6 +16,13 @@ public interface AssistantService {
   }
 
   AssistantResponse ask(String client, String question, List<QuestionRequest.ChatTurn> history);
+
+  AssistantResponse askWithHistory(
+      String conversationKey, String client, String question, List<QuestionRequest.ChatTurn> history);
+
+  List<ChatHistoryItemResponse> history(String conversationKey);
+
+  void clearHistory(String conversationKey);
 
   AiSettingsResponse getSettings();
 

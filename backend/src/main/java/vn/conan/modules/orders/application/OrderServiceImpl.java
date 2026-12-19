@@ -188,7 +188,11 @@ public class OrderServiceImpl implements OrderService {
     order.setInventoryDeducted(false);
 
     Instant now = Instant.now();
-    order.setOrderCode(OrderCodeGenerator.generate(now));
+    String orderCode = OrderCodeGenerator.generate(now);
+    for (int attempt = 0; attempt < 10 && orders.count("orderCode", orderCode) > 0; attempt++) {
+      orderCode = OrderCodeGenerator.generate(now);
+    }
+    order.setOrderCode(orderCode);
     boolean awaitPayment = Boolean.TRUE.equals(request.awaitPayment());
     OrderStatus initialStatus = awaitPayment ? OrderStatus.PENDING : OrderStatus.CONFIRMED;
     if (awaitPayment) {
