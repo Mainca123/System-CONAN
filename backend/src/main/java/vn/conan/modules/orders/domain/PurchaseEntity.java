@@ -37,11 +37,35 @@ public class PurchaseEntity {
   private String linesJson;
   @Column(nullable = false, updatable = false)
   private Instant created;
+  @Column(name = "inventory_reserved", nullable = false)
+  private boolean inventoryReserved;
+  @Column(name = "inventory_deducted", nullable = false)
+  private boolean inventoryDeducted;
+  @Column(name = "voucher_id")
+  private Integer voucherId;
+  @Column(name = "voucher_code", length = 50)
+  private String voucherCode;
+  @Column(name = "discount_total", nullable = false)
+  private long discountTotal;
+  @Column(name = "voucher_refunded", nullable = false)
+  private boolean voucherRefunded;
 
   public void finish(OrderStatus status, long total, String linesJson) {
     this.status = status;
     this.total = total;
     this.linesJson = linesJson;
+  }
+
+  public void applyVoucher(Integer voucherId, String voucherCode, long discountTotal) {
+    this.voucherId = voucherId;
+    this.voucherCode = voucherCode;
+    this.discountTotal = discountTotal;
+  }
+
+  public void markCancelled() {
+    this.status = OrderStatus.CANCELLED;
+    this.inventoryReserved = false;
+    this.inventoryDeducted = false;
   }
 
   public String getId() {
@@ -90,6 +114,42 @@ public class PurchaseEntity {
 
   public Instant getCreated() {
     return created;
+  }
+
+  public boolean isInventoryReserved() {
+    return inventoryReserved;
+  }
+
+  public void setInventoryReserved(boolean inventoryReserved) {
+    this.inventoryReserved = inventoryReserved;
+  }
+
+  public boolean isInventoryDeducted() {
+    return inventoryDeducted;
+  }
+
+  public void setInventoryDeducted(boolean inventoryDeducted) {
+    this.inventoryDeducted = inventoryDeducted;
+  }
+
+  public Integer getVoucherId() {
+    return voucherId;
+  }
+
+  public String getVoucherCode() {
+    return voucherCode;
+  }
+
+  public long getDiscountTotal() {
+    return discountTotal;
+  }
+
+  public boolean isVoucherRefunded() {
+    return voucherRefunded;
+  }
+
+  public void setVoucherRefunded(boolean voucherRefunded) {
+    this.voucherRefunded = voucherRefunded;
   }
 
 }

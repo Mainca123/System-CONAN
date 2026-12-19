@@ -33,7 +33,34 @@ public class SkuEntity {
   private int held;
 
   public int getAvailable() {
-    return onHand - held;
+    return Math.max(0, onHand - held);
+  }
+
+  public void reserve(int quantity) {
+    if (quantity <= 0 || getAvailable() < quantity) {
+      throw new IllegalStateException("Không đủ tồn kho khả dụng để giữ hàng.");
+    }
+    held += quantity;
+  }
+
+  public void confirmReserved(int quantity, boolean wasReserved) {
+    if (quantity <= 0 || onHand < quantity) {
+      throw new IllegalStateException("Không đủ tồn kho vật lý để xuất kho.");
+    }
+    onHand -= quantity;
+    if (wasReserved) {
+      held = Math.max(0, held - quantity);
+    }
+  }
+
+  public void releaseReserved(int quantity) {
+    if (quantity <= 0) return;
+    held = Math.max(0, held - quantity);
+  }
+
+  public void restoreDeducted(int quantity) {
+    if (quantity <= 0) return;
+    onHand += quantity;
   }
 
   public void sell(int quantity) {

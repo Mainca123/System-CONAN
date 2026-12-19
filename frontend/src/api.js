@@ -78,6 +78,7 @@ export const status = {
   SHIPPED: "Đang giao",
   DELIVERED: "Đã giao",
   COMPLETED: "Đã nhận hàng",
+  CANCELLED: "Đã hủy",
   OUT_OF_STOCK: "Hết hàng",
   PAYMENT_FAILED: "Thanh toán thất bại",
   EXPIRED: "Đã hết hạn",

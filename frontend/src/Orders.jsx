@@ -75,7 +75,7 @@ export function PaymentQrCard({ order, amount: customAmount, transferCode: custo
   const amount = order ? order.total : customAmount;
   const transferCode = customCode || `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
   const canPay = Number.isSafeInteger(amount) && amount > 0
-    && (!order || !["OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status));
+    && (!order || !["CANCELLED", "OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status));
   const { bank, bankId, number, name } = transferAccount;
   const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
 
@@ -151,6 +151,9 @@ export function OrderMetadata({ order }) {
       <div><dt>Điện thoại</dt><dd>{order.phone}</dd></div>
       <div><dt>Địa chỉ giao hàng</dt><dd>{order.address}</dd></div>
       <div><dt>Thanh toán</dt><dd>{payments[order.payment] ?? "Phương thức thanh toán cũ"}</dd></div>
+      {order.voucherCode && (
+        <div><dt>Mã giảm giá</dt><dd>{order.voucherCode} (−{money(order.discountTotal ?? 0)})</dd></div>
+      )}
     </dl>
   );
 }
@@ -196,6 +199,22 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
     }
   }
 
+  async function cancelOrder(targetId) {
+    if (confirmingId) return;
+    setConfirmingId(targetId);
+    setConfirmError("");
+    setConfirmNotice("");
+    try {
+      await api(`orders/${encodeURIComponent(targetId)}/cancel`, "POST");
+      setConfirmNotice("Đơn hàng đã được hủy và hoàn lại tồn kho/lượt ưu đãi.");
+      reload();
+    } catch (e) {
+      setConfirmError(e.message);
+    } finally {
+      setConfirmingId("");
+    }
+  }
+
   return (
     <section className="orders-page">
       {id && <button className="back" onClick={onList}><Icon name="back" size={17} /> Đơn hàng của tôi</button>}
@@ -230,6 +249,15 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
           <div className="heading order-footer">
             <span>Tổng đơn hàng <strong>{money(order.total)}</strong></span>
             <div className="order-footer-actions">
+              {(order.status === "PENDING" || order.status === "CONFIRMED") && (
+                <button
+                  type="button"
+                  disabled={confirmingId === order.id}
+                  onClick={() => cancelOrder(order.id)}
+                >
+                  {confirmingId === order.id ? "Đang hủy…" : "Hủy đơn"}
+                </button>
+              )}
               {order.status === "DELIVERED" && (
                 <button
                   type="button"

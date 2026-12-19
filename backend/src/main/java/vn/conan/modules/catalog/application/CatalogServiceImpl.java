@@ -22,6 +22,7 @@ import vn.conan.modules.catalog.api.BookDetailResponse;
 import vn.conan.modules.catalog.api.BookRequest;
 import vn.conan.modules.catalog.api.BookSummaryResponse;
 import vn.conan.modules.catalog.api.StockAdjustmentRequest;
+import vn.conan.modules.catalog.api.StockLogResponse;
 import vn.conan.modules.catalog.api.StockResponse;
 import vn.conan.modules.catalog.api.VariantRequest;
 import vn.conan.modules.catalog.api.VariantResponse;
@@ -30,12 +31,15 @@ import vn.conan.modules.catalog.domain.PriceQuote;
 import vn.conan.modules.catalog.domain.PricingPolicy;
 import vn.conan.modules.catalog.domain.PromotionUsageEntity;
 import vn.conan.modules.catalog.domain.SkuEntity;
+import vn.conan.modules.catalog.domain.StockLogEntity;
+import vn.conan.modules.catalog.domain.StockLogType;
 import vn.conan.modules.catalog.infrastructure.CatalogMapper;
 import vn.conan.modules.catalog.infrastructure.CatalogRepository;
 import vn.conan.modules.catalog.infrastructure.PromotionCampaignRepository;
 import vn.conan.modules.catalog.infrastructure.PromotionMapper;
 import vn.conan.modules.catalog.infrastructure.PromotionUsageRepository;
 import vn.conan.modules.catalog.infrastructure.SkuRepository;
+import vn.conan.modules.catalog.infrastructure.StockLogRepository;
 
 @ApplicationScoped
 public class CatalogServiceImpl implements CatalogService {
@@ -43,6 +47,7 @@ public class CatalogServiceImpl implements CatalogService {
 
   private final CatalogRepository books;
   private final SkuRepository inventory;
+  private final StockLogRepository stockLogs;
   private final PromotionCampaignRepository campaigns;
   private final PromotionUsageRepository promotionUsages;
   private final CatalogMapper mapper;
@@ -60,12 +65,14 @@ public class CatalogServiceImpl implements CatalogService {
   public CatalogServiceImpl(
       CatalogRepository books,
       SkuRepository inventory,
+      StockLogRepository stockLogs,
       PromotionCampaignRepository campaigns,
       PromotionUsageRepository promotionUsages,
       CatalogMapper mapper,
       PromotionMapper promotionMapper) {
     this.books = books;
     this.inventory = inventory;
+    this.stockLogs = stockLogs;
     this.campaigns = campaigns;
     this.promotionUsages = promotionUsages;
     this.mapper = mapper;
@@ -73,6 +80,7 @@ public class CatalogServiceImpl implements CatalogService {
   }
 
   @Override
+  @Transactional
   public List<BookSummaryResponse> list() {
     List<BookSummaryResponse> cached = summaryCache.getIfPresent(ALL_BOOKS_KEY);
     if (cached != null) return cached;
@@ -122,6 +130,7 @@ public class CatalogServiceImpl implements CatalogService {
   }
 
   @Override
+  @Transactional
   public BookDetailResponse detail(int id) {
     BookDetailResponse cached = detailCache.getIfPresent(id);
     if (cached != null) return cached;
@@ -192,6 +201,9 @@ public class CatalogServiceImpl implements CatalogService {
         .orElseThrow(CatalogServiceImpl::notFound);
     books.lockActive(bookId).orElseThrow(CatalogServiceImpl::notFound);
     var sku = inventory.lockStock(id).orElseThrow(CatalogServiceImpl::notFound);
+    if (request.originalStock() != null && !request.originalStock().equals(sku.getOnHand())) {
+      throw new BusinessException(409, "Tồn kho vừa thay đổi bởi giao dịch khác, vui lòng tải lại.");
+    }
     long quantity = (long) sku.getOnHand() + request.delta();
     if (quantity < sku.getHeld() || quantity > Integer.MAX_VALUE) {
       throw new BusinessException(409, "Điều chỉnh vượt số lượng khả dụng");
@@ -199,8 +211,41 @@ public class CatalogServiceImpl implements CatalogService {
     sku.setOnHand((int) quantity);
     if (price != null) sku.setPrice(price);
     if (salePercent != null) sku.setSalePercent(salePercent);
+    if (request.delta() != 0) {
+      recordStockLog(
+          bookId,
+          sku.getId(),
+          null,
+          request.delta() > 0 ? StockLogType.IMPORT : StockLogType.ADJUSTMENT,
+          request.delta(),
+          sku.getOnHand(),
+          "admin",
+          "Điều chỉnh tồn kho thủ công");
+    }
     evictCache();
     return mapper.toStock(sku);
+  }
+
+  @Override
+  @Transactional
+  public List<StockLogResponse> stockLogs(int limit) {
+    return stockLogs.recent(limit).stream().map(mapper::toStockLog).toList();
+  }
+
+  @Override
+  public void recordStockLog(
+      int bookId,
+      int skuId,
+      String orderId,
+      StockLogType type,
+      int quantity,
+      int stockAfter,
+      String performedBy,
+      String note) {
+    stockLogs.persist(new StockLogEntity(
+        bookId, skuId, orderId, type, quantity, stockAfter,
+        performedBy == null || performedBy.isBlank() ? "system" : performedBy,
+        note, Instant.now()));
   }
 
   @Override

@@ -65,4 +65,11 @@ public class CatalogController {
   public StockResponse stock(@PathParam("id") int id, StockAdjustmentRequest request) {
     return catalog.adjustStock(id, request);
   }
+
+  @GET
+  @Path("/stock-logs")
+  @RolesAllowed({"admin", "staff"})
+  public List<StockLogResponse> stockLogs(@QueryParam("limit") @DefaultValue("100") int limit) {
+    return catalog.stockLogs(limit);
+  }
 }

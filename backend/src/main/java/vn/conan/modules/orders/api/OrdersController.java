@@ -48,6 +48,12 @@ public class OrdersController {
     return orders.confirmReceived(user.subject(), id);
   }
 
+  @POST
+  @Path("/{id}/cancel")
+  public OrderResponse cancel(@PathParam("id") String id) {
+    return orders.cancel(user.subject(), id);
+  }
+
   @GET
   @Path("/admin")
   @RolesAllowed({"admin", "staff"})
@@ -60,5 +66,12 @@ public class OrdersController {
   @RolesAllowed({"admin", "staff"})
   public void progress(@PathParam("id") String id, OrderStatusRequest request) {
     orders.progress(id, request == null ? null : request.status());
+  }
+
+  @POST
+  @Path("/admin/{id}/cancel")
+  @RolesAllowed({"admin", "staff"})
+  public OrderResponse adminCancel(@PathParam("id") String id) {
+    return orders.adminCancel(id);
   }
 }

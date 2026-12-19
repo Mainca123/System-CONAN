@@ -10,7 +10,9 @@ const navItems = [
   { id: "overview", label: "Tổng quan hệ thống", icon: "layers" },
   { id: "accounts", label: "Quản lý tài khoản", icon: "user" },
   { id: "books", label: "Quản lý sách", icon: "book" },
+  { id: "stock-logs", label: "Nhật ký kho", icon: "box" },
   { id: "promotions", label: "Quản lý khuyến mãi", icon: "spark" },
+  { id: "vouchers", label: "Quản lý Voucher", icon: "bag" },
   { id: "ai", label: "Quản lý & Cấu hình AI", icon: "spark" },
 ];
 
@@ -616,6 +618,241 @@ function AiDocuments() {
   );
 }
 
+function VoucherManagement() {
+  const vouchers = useResource("vouchers/admin");
+  const { msg, error, busy, run, clear } = useAdminAction();
+  const [form, setForm] = useState(() => {
+    const now = new Date();
+    const nextMonth = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    return {
+      code: "",
+      discountType: "PERCENT",
+      discountValue: "10",
+      minOrderValue: "0",
+      maxDiscountAmount: "",
+      startDate: now.toISOString().slice(0, 16),
+      endDate: nextMonth.toISOString().slice(0, 16),
+      quantity: "50",
+      applicableGenre: "",
+      usageLimitPerUser: "1",
+      visibility: "PUBLIC",
+    };
+  });
+  const [distributeTarget, setDistributeTarget] = useState({});
+
+  function updateField(key, value) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function createVoucher(event) {
+    event.preventDefault();
+    run(async () => {
+      await api("vouchers/admin", "POST", {
+        code: form.code.trim().toUpperCase(),
+        discountType: form.discountType,
+        discountValue: Number(form.discountValue),
+        minOrderValue: Number(form.minOrderValue) || 0,
+        maxDiscountAmount: form.maxDiscountAmount.trim() ? Number(form.maxDiscountAmount) : null,
+        startDate: new Date(form.startDate).toISOString(),
+        endDate: new Date(form.endDate).toISOString(),
+        quantity: Number(form.quantity) || 0,
+        active: true,
+        applicableGenre: form.applicableGenre.trim() || null,
+        usageLimitPerUser: form.usageLimitPerUser.trim() ? Number(form.usageLimitPerUser) : null,
+        visibility: form.visibility,
+      });
+      setForm((current) => ({ ...current, code: "" }));
+      return "Đã tạo mã giảm giá mới.";
+    }, vouchers.reload);
+  }
+
+  function toggleVoucher(item) {
+    run(async () => {
+      await api(`vouchers/admin/${item.id}/active`, "PATCH", { active: !item.active });
+      return `${!item.active ? "Đã bật" : "Đã tắt"} mã ${item.code}.`;
+    }, vouchers.reload);
+  }
+
+  function distribute(item) {
+    const owner = (distributeTarget[item.id] ?? "").trim();
+    if (!owner) return;
+    run(async () => {
+      await api(`vouchers/admin/${item.id}/distribute`, "POST", { owner });
+      setDistributeTarget((current) => ({ ...current, [item.id]: "" }));
+      return `Đã phát mã ${item.code} cho ${owner}.`;
+    });
+  }
+
+  const list = vouchers.data ?? [];
+
+  return (
+    <section className="portal-section portal-vouchers" aria-label="Quản lý Voucher" style={{ display: "grid", gap: 16 }}>
+      <ResourceError resource={vouchers} />
+      {error && <p role="alert" className="alert">{error}</p>}
+      {msg && <p role="status" className="notice">{msg}</p>}
+
+      <section className="portal-card">
+        <h2>Tạo mã giảm giá (Voucher)</h2>
+        <form onSubmit={createVoucher} className="portal-form" style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+            <label>
+              Mã Voucher
+              <input value={form.code} onChange={(e) => { clear(); updateField("code", e.target.value); }} maxLength={50} required />
+            </label>
+            <label>
+              Loại giảm
+              <select value={form.discountType} onChange={(e) => updateField("discountType", e.target.value)}>
+                <option value="PERCENT">Phần trăm (%)</option>
+                <option value="AMOUNT">Số tiền (đ)</option>
+              </select>
+            </label>
+            <label>
+              Giá trị giảm
+              <input type="number" step="any" min="1" value={form.discountValue} onChange={(e) => updateField("discountValue", e.target.value)} required />
+            </label>
+            <label>
+              Đơn tối thiểu (đ)
+              <input type="number" min="0" value={form.minOrderValue} onChange={(e) => updateField("minOrderValue", e.target.value)} required />
+            </label>
+            <label>
+              Giảm tối đa (đ)
+              <input type="number" min="1" value={form.maxDiscountAmount} onChange={(e) => updateField("maxDiscountAmount", e.target.value)} />
+            </label>
+            <label>
+              Số lượt toàn hệ thống
+              <input type="number" min="0" value={form.quantity} onChange={(e) => updateField("quantity", e.target.value)} required />
+            </label>
+            <label>
+              Giới hạn / khách
+              <input type="number" min="1" value={form.usageLimitPerUser} onChange={(e) => updateField("usageLimitPerUser", e.target.value)} />
+            </label>
+            <label>
+              Phạm vi
+              <select value={form.visibility} onChange={(e) => updateField("visibility", e.target.value)}>
+                <option value="PUBLIC">PUBLIC</option>
+                <option value="CLAIM_REQUIRED">CLAIM_REQUIRED</option>
+                <option value="PRIVATE">PRIVATE</option>
+              </select>
+            </label>
+            <label>
+              Thể loại áp dụng
+              <input value={form.applicableGenre} onChange={(e) => updateField("applicableGenre", e.target.value)} placeholder="Để trống = tất cả" />
+            </label>
+            <label>
+              Bắt đầu
+              <input type="datetime-local" value={form.startDate} onChange={(e) => updateField("startDate", e.target.value)} required />
+            </label>
+            <label>
+              Kết thúc
+              <input type="datetime-local" value={form.endDate} onChange={(e) => updateField("endDate", e.target.value)} required />
+            </label>
+          </div>
+          <div className="actions">
+            <button className="primary" type="submit" disabled={busy}>Tạo Voucher</button>
+          </div>
+        </form>
+      </section>
+
+      <section className="portal-card">
+        <div className="portal-card-head">
+          <h2>Danh sách Voucher ({list.length})</h2>
+          <button type="button" onClick={vouchers.reload} disabled={vouchers.loading}>
+            <Icon name="refresh" size={16} /> Làm mới
+          </button>
+        </div>
+        {!list.length ? <p>Chưa có mã giảm giá nào.</p> : (
+          <div className="portal-table-wrap">
+            <table className="portal-table">
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <th>Giảm</th>
+                  <th>Phạm vi</th>
+                  <th>Còn lại</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((item) => (
+                  <tr key={item.id}>
+                    <td><strong>{item.code}</strong></td>
+                    <td>{item.discountType === "PERCENT" ? `${item.discountValue}%` : `${item.discountValue} đ`}</td>
+                    <td><span className="badge">{item.visibility}</span></td>
+                    <td>{item.quantity}</td>
+                    <td>{item.active ? "Đang bật" : "Đã tắt"}</td>
+                    <td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button type="button" disabled={busy} onClick={() => toggleVoucher(item)}>
+                        {item.active ? "Tắt" : "Bật"}
+                      </button>
+                      <input
+                        placeholder="User ID phát mã"
+                        value={distributeTarget[item.id] ?? ""}
+                        onChange={(e) => setDistributeTarget((c) => ({ ...c, [item.id]: e.target.value }))}
+                        style={{ width: 130 }}
+                      />
+                      <button type="button" disabled={busy || !(distributeTarget[item.id] ?? "").trim()} onClick={() => distribute(item)}>
+                        Phát mã
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function StockLogsPanel() {
+  const logs = useResource("catalog/stock-logs?limit=50");
+  const list = logs.data ?? [];
+
+  return (
+    <section className="portal-card" style={{ marginTop: 16 }}>
+      <div className="portal-card-head">
+        <h2>Nhật ký kho gần đây ({list.length})</h2>
+        <button type="button" onClick={logs.reload} disabled={logs.loading}>
+          <Icon name="refresh" size={16} /> Làm mới
+        </button>
+      </div>
+      <ResourceError resource={logs} />
+      {!list.length ? <p>Chưa có biến động kho nào.</p> : (
+        <div className="portal-table-wrap">
+          <table className="portal-table">
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Loại</th>
+                <th>Delta</th>
+                <th>Tồn sau</th>
+                <th>Đơn hàng</th>
+                <th>Thực hiện</th>
+                <th>Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((row) => (
+                <tr key={row.id}>
+                  <td>#{row.skuId}</td>
+                  <td><span className="badge">{row.type}</span></td>
+                  <td>{row.quantity > 0 ? `+${row.quantity}` : row.quantity}</td>
+                  <td>{row.stockAfter}</td>
+                  <td>{row.orderId ? row.orderId.slice(0, 8) : "—"}</td>
+                  <td>{row.performedBy}</td>
+                  <td>{row.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function PromotionManagement() {
   const promotions = useResource("admin/promotions");
   const { msg, error, busy, run, clear } = useAdminAction();
@@ -855,7 +1092,13 @@ export default function Admin({ catalog, user, onAuthSuccess, onLogout, onGoStor
           <BookManager key={adminId} catalog={catalog} allowArchive={true} />
         </section>
       )}
+      {activeTab === "stock-logs" && (
+        <section className="portal-section portal-stock-logs" aria-label="Nhật ký kho">
+          <StockLogsPanel key={adminId} />
+        </section>
+      )}
       {activeTab === "promotions" && <PromotionManagement key={adminId} />}
+      {activeTab === "vouchers" && <VoucherManagement key={adminId} />}
       {activeTab === "ai" && (
         <div className="portal-section portal-ai" key={adminId} style={{ display: "grid", gap: 16 }}>
           <AiSettings settings={settings} />

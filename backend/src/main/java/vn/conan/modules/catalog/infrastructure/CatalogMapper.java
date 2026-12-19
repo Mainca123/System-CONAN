@@ -10,11 +10,13 @@ import vn.conan.modules.catalog.api.BookRequest;
 import vn.conan.modules.catalog.api.VariantRequest;
 import vn.conan.modules.catalog.api.BookDetailResponse;
 import vn.conan.modules.catalog.api.BookSummaryResponse;
+import vn.conan.modules.catalog.api.StockLogResponse;
 import vn.conan.modules.catalog.api.StockResponse;
 import vn.conan.modules.catalog.api.VariantResponse;
 import vn.conan.modules.catalog.domain.BookEntity;
 import vn.conan.modules.catalog.domain.PriceQuote;
 import vn.conan.modules.catalog.domain.SkuEntity;
+import vn.conan.modules.catalog.domain.StockLogEntity;
 
 @Mapper(config = MappingConfig.class)
 public interface CatalogMapper {
@@ -48,4 +50,6 @@ public interface CatalogMapper {
   VariantResponse toVariant(SkuEntity sku, PriceQuote quote);
 
   StockResponse toStock(SkuEntity sku);
+
+  StockLogResponse toStockLog(StockLogEntity entity);
 }

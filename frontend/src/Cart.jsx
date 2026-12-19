@@ -68,6 +68,9 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
   const [busy, setBusy] = useState(false);
   const [stockRevision, setStockRevision] = useState(0);
   const [onlinePaid, setOnlinePaid] = useState(false);
+  const [voucherInput, setVoucherInput] = useState("");
+  const [voucherPreview, setVoucherPreview] = useState(null);
+  const [voucherBusy, setVoucherBusy] = useState(false);
   const [previewRef] = useState(() => `CONAN-${Math.random().toString(36).slice(2, 10).toUpperCase()}`);
   const submitting = useRef(false);
   const lastAttempt = useRef(null);
@@ -92,12 +95,34 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
     return { item, book, max, price: variant?.price ?? item.price };
   });
   const total = lines.reduce((sum, { item, price }) => sum + item.qty * price, 0);
+  const finalTotal = voucherPreview?.valid ? voucherPreview.finalTotal : total;
   const shortage = lines.some(({ item, max }) => item.qty > max);
   const needsOnlineConfirm = payment === "ONLINE" && !onlinePaid;
 
   useEffect(() => {
     setOnlinePaid(false);
-  }, [payment, total]);
+  }, [payment, finalTotal]);
+
+  useEffect(() => {
+    setVoucherPreview(null);
+  }, [total]);
+
+  async function previewVoucher(code) {
+    if (!user || !items.length || voucherBusy) return;
+    setVoucherBusy(true);
+    try {
+      const result = await api("vouchers/preview", "POST", {
+        code: code ? code.trim() : null,
+        items: items.map(({ sku, qty }) => ({ sku, qty })),
+      });
+      setVoucherPreview(result);
+      if (result.valid && result.code) setVoucherInput(result.code);
+    } catch (e) {
+      setVoucherPreview({ valid: false, message: e.message });
+    } finally {
+      setVoucherBusy(false);
+    }
+  }
 
   function showError(message) {
     setFailure({ owner: user.id, message });
@@ -158,6 +183,7 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
         payment,
         ...addressPayload(address, true),
         items: items.map(({ sku, qty }) => ({ sku, qty })).sort((a, b) => a.sku - b.sku),
+        ...(voucherPreview?.valid && voucherPreview.code ? { voucherCode: voucherPreview.code } : {}),
       };
 
       const fingerprint = JSON.stringify([user.id, payload]);
@@ -278,6 +304,32 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
                     <button type="button" onClick={() => edit("address", undefined)}>Dùng địa chỉ trong hồ sơ</button>
                   )}
                   <fieldset className="payment-options">
+                    <legend>Mã giảm giá (Voucher)</legend>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      <input
+                        aria-label="Mã giảm giá"
+                        placeholder="Nhập mã voucher…"
+                        value={voucherInput}
+                        onChange={(e) => { setVoucherInput(e.target.value); setVoucherPreview(null); }}
+                        maxLength={50}
+                        style={{ flex: "1 1 160px" }}
+                      />
+                      <button type="button" disabled={voucherBusy || !voucherInput.trim()} onClick={() => previewVoucher(voucherInput)}>
+                        Áp dụng
+                      </button>
+                      <button type="button" disabled={voucherBusy} onClick={() => previewVoucher("")}>
+                        Tự chọn tốt nhất
+                      </button>
+                    </div>
+                    {voucherPreview && (
+                      <p className={voucherPreview.valid ? "success-note" : "inline-error"} style={{ marginTop: 6 }}>
+                        {voucherPreview.valid
+                          ? `Áp dụng ${voucherPreview.code}: giảm ${money(voucherPreview.discount)} → Còn ${money(voucherPreview.finalTotal)}`
+                          : voucherPreview.message}
+                      </p>
+                    )}
+                  </fieldset>
+                  <fieldset className="payment-options">
                     <legend>Thanh toán</legend>
                     {paymentOptions.map(({ value, label, help }) => (
                       <label key={value} className="payment-option">
@@ -287,9 +339,9 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
                       </label>
                     ))}
                   </fieldset>
-                  {payment === "ONLINE" && total > 0 && (
+                  {payment === "ONLINE" && finalTotal > 0 && (
                     <div className="checkout-online-gate">
-                      <PaymentQrCard amount={total} transferCode={previewRef} title="Quét mã QR để thanh toán trước khi gửi đơn" />
+                      <PaymentQrCard amount={finalTotal} transferCode={previewRef} title="Quét mã QR để thanh toán trước khi gửi đơn" />
                       <label className="online-paid-confirm">
                         <input
                           type="checkbox"

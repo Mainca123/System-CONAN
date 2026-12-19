@@ -43,6 +43,16 @@ public class OrderRepository implements PanacheRepositoryBase<PurchaseEntity, St
     return find("owner = ?1 and id = ?2", owner, id).firstResultOptional();
   }
 
+  @SuppressWarnings("unchecked")
+  public Optional<PurchaseEntity> lockById(String id) {
+    List<PurchaseEntity> rows = getEntityManager().createNativeQuery("""
+        SELECT * FROM purchases WHERE id = ?1 FOR UPDATE
+        """, PurchaseEntity.class)
+        .setParameter(1, id)
+        .getResultList();
+    return rows.stream().findFirst();
+  }
+
   public List<PurchaseEntity> forOwner(String owner) {
     return list("owner", Sort.descending("created"), owner);
   }

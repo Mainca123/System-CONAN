@@ -5,7 +5,7 @@ import vn.conan.modules.orders.api.CheckoutRequest;
 import vn.conan.modules.orders.api.OrderResponse;
 
 public interface OrderService {
-  OrderResponse place(String owner, String idempotencyKey, CheckoutRequest request);
+  OrderResponse place(String owner, String key, CheckoutRequest request);
 
   List<OrderResponse> history(String owner);
 
@@ -15,5 +15,9 @@ public interface OrderService {
 
   OrderResponse confirmReceived(String owner, String id);
 
-  void progress(String id, String status);
+  OrderResponse cancel(String owner, String id);
+
+  OrderResponse adminCancel(String id);
+
+  void progress(String id, String next);
 }
