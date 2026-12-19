@@ -2,6 +2,7 @@ import React, { useId, useState } from "react";
 import { api } from "./api";
 import BookManager, { Fields } from "./BookManager";
 import Icon from "./Icon";
+import { ReconciliationPanel, ReturnsPanel } from "./OperationsPanels";
 import PortalShell, { PortalKpis, portalRoleLabels } from "./PortalShell";
 import { useResource } from "./useResource";
 
@@ -13,6 +14,8 @@ const navItems = [
   { id: "stock-logs", label: "Nhật ký kho", icon: "box" },
   { id: "promotions", label: "Quản lý khuyến mãi", icon: "spark" },
   { id: "vouchers", label: "Quản lý Voucher", icon: "bag" },
+  { id: "reconciliation", label: "Đối soát thanh toán", icon: "bag" },
+  { id: "returns", label: "Yêu cầu hoàn trả", icon: "refresh" },
   { id: "ai", label: "Quản lý & Cấu hình AI", icon: "spark" },
 ];
 
@@ -1099,6 +1102,16 @@ export default function Admin({ catalog, user, onAuthSuccess, onLogout, onGoStor
       )}
       {activeTab === "promotions" && <PromotionManagement key={adminId} />}
       {activeTab === "vouchers" && <VoucherManagement key={adminId} />}
+      {activeTab === "reconciliation" && (
+        <section className="portal-section" aria-label="Đối soát thanh toán">
+          <ReconciliationPanel key={adminId} isAdmin={true} />
+        </section>
+      )}
+      {activeTab === "returns" && (
+        <section className="portal-section" aria-label="Yêu cầu hoàn trả">
+          <ReturnsPanel key={adminId} />
+        </section>
+      )}
       {activeTab === "ai" && (
         <div className="portal-section portal-ai" key={adminId} style={{ display: "grid", gap: 16 }}>
           <AiSettings settings={settings} />

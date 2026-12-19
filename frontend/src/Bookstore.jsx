@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { api, money, status } from "./api";
 import BookManager from "./BookManager";
 import Icon from "./Icon";
+import { ReconciliationPanel, ReturnsPanel } from "./OperationsPanels";
 import { OrderLines, OrderMetadata } from "./Orders";
 import PortalShell, { PortalKpis } from "./PortalShell";
 import { useResource } from "./useResource";
@@ -10,6 +11,8 @@ const bookstoreRoles = ["staff", "admin"];
 const navItems = [
   { id: "overview", label: "Tổng quan vận hành", icon: "layers" },
   { id: "orders", label: "Nhận & xử lý đơn hàng", icon: "box" },
+  { id: "reconciliation", label: "Đối soát thanh toán", icon: "bag" },
+  { id: "returns", label: "Yêu cầu hoàn trả", icon: "refresh" },
   { id: "books", label: "Quản lý sách & kho", icon: "book" },
 ];
 
@@ -180,6 +183,16 @@ export default function Bookstore({ catalog, user, onAuthSuccess, onLogout, onGo
           orderFilter={orderFilter}
           onFilterChange={setOrderFilter}
         />
+      )}
+      {activeTab === "reconciliation" && (
+        <section className="portal-section" aria-label="Đối soát thanh toán">
+          <ReconciliationPanel key={user?.id} isAdmin={user?.role === "admin"} />
+        </section>
+      )}
+      {activeTab === "returns" && (
+        <section className="portal-section" aria-label="Yêu cầu hoàn trả">
+          <ReturnsPanel key={user?.id} />
+        </section>
       )}
       {activeTab === "books" && (
         <section className="portal-section portal-books" aria-label="Quản lý sách & kho">

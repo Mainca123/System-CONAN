@@ -49,6 +49,15 @@ public class PurchaseEntity {
   private long discountTotal;
   @Column(name = "voucher_refunded", nullable = false)
   private boolean voucherRefunded;
+  @Column(name = "order_code", length = 32, unique = true)
+  private String orderCode;
+  @Column(name = "payment_deadline")
+  private Instant paymentDeadline;
+  @Column(name = "delivered_at")
+  private Instant deliveredAt;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "status_before_return", length = 30)
+  private OrderStatus statusBeforeReturn;
 
   public void finish(OrderStatus status, long total, String linesJson) {
     this.status = status;
@@ -150,6 +159,38 @@ public class PurchaseEntity {
 
   public void setVoucherRefunded(boolean voucherRefunded) {
     this.voucherRefunded = voucherRefunded;
+  }
+
+  public String getOrderCode() {
+    return orderCode;
+  }
+
+  public void setOrderCode(String orderCode) {
+    this.orderCode = orderCode;
+  }
+
+  public Instant getPaymentDeadline() {
+    return paymentDeadline;
+  }
+
+  public void setPaymentDeadline(Instant paymentDeadline) {
+    this.paymentDeadline = paymentDeadline;
+  }
+
+  public Instant getDeliveredAt() {
+    return deliveredAt;
+  }
+
+  public void setDeliveredAt(Instant deliveredAt) {
+    this.deliveredAt = deliveredAt;
+  }
+
+  public OrderStatus getStatusBeforeReturn() {
+    return statusBeforeReturn;
+  }
+
+  public void setStatusBeforeReturn(OrderStatus statusBeforeReturn) {
+    this.statusBeforeReturn = statusBeforeReturn;
   }
 
 }

@@ -9,6 +9,7 @@ import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import java.util.List;
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
+import vn.conan.modules.orders.application.CheckoutSnapshotService;
 import vn.conan.modules.orders.application.OrderService;
 
 @Path("/api/orders")
@@ -18,12 +19,20 @@ import vn.conan.modules.orders.application.OrderService;
 @Tag(name = "Orders")
 public class OrdersController {
   private final OrderService orders;
+  private final CheckoutSnapshotService snapshots;
   private final CurrentUser user;
 
   @Inject
-  public OrdersController(OrderService orders, CurrentUser user) {
+  public OrdersController(OrderService orders, CheckoutSnapshotService snapshots, CurrentUser user) {
     this.orders = orders;
+    this.snapshots = snapshots;
     this.user = user;
+  }
+
+  @POST
+  @Path("/snapshot")
+  public SnapshotResponse snapshot(List<CheckoutRequest.Line> items) {
+    return snapshots.create(user.subject(), items);
   }
 
   @POST

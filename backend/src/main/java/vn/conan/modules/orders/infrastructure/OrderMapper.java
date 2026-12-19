@@ -9,7 +9,9 @@ import vn.conan.modules.orders.domain.Checkout;
 import vn.conan.modules.orders.api.CheckoutRequest;
 import vn.conan.modules.orders.api.OrderLineResponse;
 import vn.conan.modules.orders.api.OrderResponse;
+import vn.conan.modules.orders.api.ReturnResponse;
 import vn.conan.modules.orders.domain.PurchaseEntity;
+import vn.conan.modules.orders.domain.ReturnRequestEntity;
 import vn.conan.modules.catalog.domain.PriceQuote;
 import vn.conan.modules.catalog.domain.SkuEntity;
 
@@ -29,5 +31,17 @@ public interface OrderMapper {
 
   @Mapping(target = "items", source = "items")
   @Mapping(target = "payment", source = "order.payment")
-  OrderResponse toResponse(PurchaseEntity order, List<OrderLineResponse> items);
+  @Mapping(target = "receivedAmount", source = "receivedAmount")
+  @Mapping(target = "reconciliationState", source = "reconciliationState")
+  OrderResponse toResponse(
+      PurchaseEntity order,
+      List<OrderLineResponse> items,
+      Long receivedAmount,
+      String reconciliationState);
+
+  default OrderResponse toResponse(PurchaseEntity order, List<OrderLineResponse> items) {
+    return toResponse(order, items, null, null);
+  }
+
+  ReturnResponse toReturnResponse(ReturnRequestEntity entity);
 }

@@ -15,6 +15,24 @@ public interface AppConfig {
 
   Assistant assistant();
 
+  Payment payment();
+
+  interface Payment {
+    @WithDefault("15")
+    int deadlineMinutes();
+
+    @WithDefault("30")
+    int reconciliationHoldMinutes();
+
+    @WithDefault("7")
+    int returnWindowDays();
+
+    @WithDefault("demo")
+    String sepayMode();
+
+    Optional<String> sepayWebhookSecret();
+  }
+
   interface Auth {
     @WithDefault("false")
     boolean cookieSecure();

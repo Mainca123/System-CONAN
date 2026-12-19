@@ -9,6 +9,8 @@ import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jboss.logging.Logger;
+import vn.conan.common.config.AppConfig;
 import vn.conan.common.domain.BusinessException;
 import vn.conan.modules.address.application.AddressService;
 import vn.conan.modules.catalog.application.CatalogService;
@@ -28,11 +31,18 @@ import vn.conan.modules.orders.api.CheckoutRequest;
 import vn.conan.modules.orders.api.OrderLineResponse;
 import vn.conan.modules.orders.api.OrderResponse;
 import vn.conan.modules.orders.domain.Checkout;
+import vn.conan.modules.orders.domain.OrderCodeGenerator;
 import vn.conan.modules.orders.domain.OrderStatus;
+import vn.conan.modules.orders.domain.OrderStatusHistoryEntity;
+import vn.conan.modules.orders.domain.PaymentEntity;
+import vn.conan.modules.orders.domain.PaymentReconciliation;
+import vn.conan.modules.orders.domain.PaymentStatus;
 import vn.conan.modules.orders.domain.PurchaseEntity;
 import vn.conan.modules.orders.domain.VoucherCalculator;
 import vn.conan.modules.orders.infrastructure.OrderMapper;
 import vn.conan.modules.orders.infrastructure.OrderRepository;
+import vn.conan.modules.orders.infrastructure.OrderStatusHistoryRepository;
+import vn.conan.modules.orders.infrastructure.PaymentRepository;
 
 @ApplicationScoped
 public class OrderServiceImpl implements OrderService {
@@ -49,13 +59,27 @@ public class OrderServiceImpl implements OrderService {
   private final AddressService addresses;
   private final CatalogService catalog;
   private final VoucherService voucherService;
+  private final CheckoutSnapshotService snapshots;
+  private final OrderStatusHistoryRepository histories;
+  private final PaymentRepository payments;
+  private final AppConfig config;
   private final MeterRegistry metrics;
 
   @Inject
   public OrderServiceImpl(
-      OrderRepository orders, CatalogRepository books, SkuRepository inventory,
-      OrderMapper mapper, ObjectMapper json, AddressService addresses,
-      CatalogService catalog, VoucherService voucherService, MeterRegistry metrics) {
+      OrderRepository orders,
+      CatalogRepository books,
+      SkuRepository inventory,
+      OrderMapper mapper,
+      ObjectMapper json,
+      AddressService addresses,
+      CatalogService catalog,
+      VoucherService voucherService,
+      CheckoutSnapshotService snapshots,
+      OrderStatusHistoryRepository histories,
+      PaymentRepository payments,
+      AppConfig config,
+      MeterRegistry metrics) {
     this.orders = orders;
     this.books = books;
     this.inventory = inventory;
@@ -64,6 +88,10 @@ public class OrderServiceImpl implements OrderService {
     this.addresses = addresses;
     this.catalog = catalog;
     this.voucherService = voucherService;
+    this.snapshots = snapshots;
+    this.histories = histories;
+    this.payments = payments;
+    this.config = config;
     this.metrics = metrics;
   }
 
@@ -119,6 +147,8 @@ public class OrderServiceImpl implements OrderService {
     }
 
     Map<Integer, PriceQuote> quotes = catalog.quoteSkus(lockedSkus);
+    snapshots.verify(owner, request.snapshotToken(), qtyBySku, quotes);
+
     var lines = new ArrayList<LockedLine>();
     var voucherLines = new ArrayList<VoucherCalculator.LineItem>();
     long subtotal = 0;
@@ -157,13 +187,32 @@ public class OrderServiceImpl implements OrderService {
     order.setInventoryReserved(true);
     order.setInventoryDeducted(false);
 
+    Instant now = Instant.now();
+    order.setOrderCode(OrderCodeGenerator.generate(now));
+    boolean awaitPayment = Boolean.TRUE.equals(request.awaitPayment());
+    OrderStatus initialStatus = awaitPayment ? OrderStatus.PENDING : OrderStatus.CONFIRMED;
+    if (awaitPayment) {
+      order.setPaymentDeadline(now.plus(config.payment().deadlineMinutes(), ChronoUnit.MINUTES));
+    }
+
     var snapshot = lines.stream().map(LockedLine::response).toList();
-    order.finish(OrderStatus.CONFIRMED, finalTotal, writeLines(snapshot));
+    order.finish(initialStatus, finalTotal, writeLines(snapshot));
+    histories.persist(new OrderStatusHistoryEntity(
+        order.getId(), OrderStatus.PENDING, initialStatus, owner, "Khởi tạo đơn hàng", now));
+
+    PaymentStatus initialPaymentStatus = "COD".equals(checkout.payment())
+        ? PaymentStatus.UNPAID
+        : (awaitPayment ? PaymentStatus.PENDING : PaymentStatus.PAID);
+    PaymentEntity paymentEntity = new PaymentEntity(
+        order.getId(), checkout.payment(), initialPaymentStatus, finalTotal, now);
+    payments.persist(paymentEntity);
+
+    snapshots.consume(owner, request.snapshotToken());
     catalog.evictCache();
-    metrics.counter("conan_orders_total", "status", OrderStatus.CONFIRMED.name()).increment();
-    LOG.infof("Order %s finished with status=%s payment=%s total=%d",
-        order.getId(), OrderStatus.CONFIRMED, checkout.payment(), finalTotal);
-    return mapper.toResponse(order, snapshot);
+    metrics.counter("conan_orders_total", "status", initialStatus.name()).increment();
+    LOG.infof("Order %s (%s) finished with status=%s payment=%s total=%d",
+        order.getId(), order.getOrderCode(), initialStatus, checkout.payment(), finalTotal);
+    return view(order, paymentEntity);
   }
 
   private String resolveAddress(CheckoutRequest request) {
@@ -176,8 +225,6 @@ public class OrderServiceImpl implements OrderService {
     if (completeDetails || !hasText(request.address())) {
       return addresses.resolve(details).formatted();
     }
-    // Older clients and saved profiles can send both shapes; partial structured data
-    // must not erase a usable legacy address.
     return request.address();
   }
 
@@ -186,16 +233,19 @@ public class OrderServiceImpl implements OrderService {
   }
 
   @Override
+  @Transactional
   public List<OrderResponse> history(String owner) {
     return orders.forOwner(owner).stream().map(this::view).toList();
   }
 
   @Override
+  @Transactional
   public List<OrderResponse> adminList() {
     return orders.all().stream().map(this::view).toList();
   }
 
   @Override
+  @Transactional
   public OrderResponse get(String owner, String id) {
     return orders.findOwned(owner, id).map(this::view)
         .orElseThrow(() -> new BusinessException(404, "Không tìm thấy dữ liệu"));
@@ -204,16 +254,21 @@ public class OrderServiceImpl implements OrderService {
   @Override
   @Transactional
   public OrderResponse confirmReceived(String owner, String id) {
-    var order = orders.findOwned(owner, id)
+    var order = orders.lockById(id)
+        .filter(o -> o.getOwner().equals(owner))
         .orElseThrow(() -> new BusinessException(404, "Không tìm thấy đơn hàng"));
     if (order.getStatus() == OrderStatus.COMPLETED) {
       return view(order);
     }
-    if (!orders.confirmReceived(owner, id)) {
+    if (!order.getStatus().canTransitionTo(OrderStatus.COMPLETED)) {
       throw new BusinessException(409, "Chỉ có thể xác nhận đã nhận hàng sau khi đơn đã được giao.");
     }
+    Instant now = Instant.now();
+    order.finish(OrderStatus.COMPLETED, order.getTotal(), order.getLinesJson());
+    histories.persist(new OrderStatusHistoryEntity(
+        order.getId(), OrderStatus.DELIVERED, OrderStatus.COMPLETED, owner, "Khách xác nhận đã nhận hàng", now));
     LOG.infof("Order %s confirmed received by owner %s", id, owner);
-    return view(orders.findOwned(owner, id).orElse(order));
+    return view(order);
   }
 
   @Override
@@ -237,7 +292,7 @@ public class OrderServiceImpl implements OrderService {
     if (order.getStatus() == OrderStatus.CANCELLED) {
       return view(order);
     }
-    if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.CONFIRMED) {
+    if (!order.getStatus().canTransitionTo(OrderStatus.CANCELLED)) {
       throw new BusinessException(409, "Không thể hủy đơn hàng ở trạng thái " + order.getStatus());
     }
 
@@ -275,8 +330,20 @@ public class OrderServiceImpl implements OrderService {
       }
     }
 
+    OrderStatus oldStatus = order.getStatus();
     order.markCancelled();
     voucherService.refundIfApplied(order);
+    Instant now = Instant.now();
+    histories.persist(new OrderStatusHistoryEntity(
+        order.getId(), oldStatus, OrderStatus.CANCELLED, actor, "Hủy đơn hàng", now));
+    payments.findByOrderId(order.getId()).ifPresent(p -> {
+      if (p.getReceivedAmount() > 0 && p.getStatus() != PaymentStatus.REFUNDED) {
+        p.setStatus(PaymentStatus.REFUND_PENDING);
+      } else if (p.getStatus() == PaymentStatus.PENDING) {
+        p.setStatus(PaymentStatus.FAILED);
+      }
+      p.setUpdatedAt(now);
+    });
     catalog.evictCache();
     LOG.infof("Order %s cancelled by %s", order.getId(), actor);
     return view(order);
@@ -289,24 +356,32 @@ public class OrderServiceImpl implements OrderService {
     var order = orders.lockById(id)
         .orElseThrow(() -> new BusinessException(404, "Không tìm thấy đơn hàng"));
 
+    Instant now = Instant.now();
     if ("SHIPPED".equals(next)) {
-      if (order.getStatus() != OrderStatus.CONFIRMED) {
+      if (!order.getStatus().canTransitionTo(OrderStatus.SHIPPED)) {
         throw new BusinessException(409, "Trạng thái đơn không hợp lệ");
       }
       if (!order.isInventoryDeducted()) {
         deductInventoryForShipment(order);
       }
+      OrderStatus oldStatus = order.getStatus();
       order.finish(OrderStatus.SHIPPED, order.getTotal(), order.getLinesJson());
+      histories.persist(new OrderStatusHistoryEntity(
+          order.getId(), oldStatus, OrderStatus.SHIPPED, "staff", "Chuyển sang đang giao", now));
       catalog.evictCache();
       LOG.infof("Order %s progressed to SHIPPED", id);
       return;
     }
 
     if ("DELIVERED".equals(next)) {
-      if (order.getStatus() != OrderStatus.SHIPPED) {
+      if (!order.getStatus().canTransitionTo(OrderStatus.DELIVERED)) {
         throw new BusinessException(409, "Trạng thái đơn không hợp lệ");
       }
+      OrderStatus oldStatus = order.getStatus();
+      order.setDeliveredAt(now);
       order.finish(OrderStatus.DELIVERED, order.getTotal(), order.getLinesJson());
+      histories.persist(new OrderStatusHistoryEntity(
+          order.getId(), oldStatus, OrderStatus.DELIVERED, "staff", "Đã giao hàng", now));
       LOG.infof("Order %s progressed to DELIVERED", id);
       return;
     }
@@ -383,6 +458,13 @@ public class OrderServiceImpl implements OrderService {
   }
 
   private OrderResponse view(PurchaseEntity order) {
-    return mapper.toResponse(order, readLines(order));
+    PaymentEntity payment = payments.findByOrderId(order.getId()).orElse(null);
+    return view(order, payment);
+  }
+
+  private OrderResponse view(PurchaseEntity order, PaymentEntity payment) {
+    Long received = payment == null ? null : payment.getReceivedAmount();
+    String state = payment == null ? null : PaymentReconciliation.derive(order, payment).name();
+    return mapper.toResponse(order, readLines(order), received, state);
   }
 }

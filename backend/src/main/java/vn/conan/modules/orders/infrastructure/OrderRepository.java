@@ -53,6 +53,22 @@ public class OrderRepository implements PanacheRepositoryBase<PurchaseEntity, St
     return rows.stream().findFirst();
   }
 
+  @SuppressWarnings("unchecked")
+  public Optional<PurchaseEntity> lockByOrderCode(String orderCode) {
+    if (orderCode == null || orderCode.isBlank()) return Optional.empty();
+    List<PurchaseEntity> rows = getEntityManager().createNativeQuery("""
+        SELECT * FROM purchases WHERE order_code = ?1 FOR UPDATE
+        """, PurchaseEntity.class)
+        .setParameter(1, orderCode.strip())
+        .getResultList();
+    return rows.stream().findFirst();
+  }
+
+  public List<PurchaseEntity> findExpiredPending(java.time.Instant now) {
+    return list("status = ?1 and paymentDeadline is not null and paymentDeadline < ?2",
+        OrderStatus.PENDING, now);
+  }
+
   public List<PurchaseEntity> forOwner(String owner) {
     return list("owner", Sort.descending("created"), owner);
   }

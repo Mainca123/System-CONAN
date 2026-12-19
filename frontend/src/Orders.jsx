@@ -73,9 +73,15 @@ export function PaymentQrCard({ order, amount: customAmount, transferCode: custo
   const [copied, setCopied] = useState("");
   const codeRef = useRef(null);
   const amount = order ? order.total : customAmount;
-  const transferCode = customCode || `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
+  const transferCode = customCode || order?.orderCode || `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
+  const received = order?.receivedAmount ?? 0;
+  const expiredDeadline = order?.paymentDeadline && new Date(order.paymentDeadline).getTime() <= Date.now();
   const canPay = Number.isSafeInteger(amount) && amount > 0
-    && (!order || !["CANCELLED", "OUT_OF_STOCK", "PAYMENT_FAILED", "EXPIRED", "RELEASING"].includes(order.status));
+    && (!order || (
+      ["PENDING", "CONFIRMED"].includes(order.status)
+      && received <= 0
+      && !expiredDeadline
+    ));
   const { bank, bankId, number, name } = transferAccount;
   const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
 
@@ -215,6 +221,31 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
     }
   }
 
+  async function requestReturn(targetId) {
+    if (confirmingId) return;
+    const reason = window.prompt("Nhập lý do yêu cầu hoàn trả (tối đa 1000 ký tự):");
+    if (!reason || !reason.trim()) return;
+    setConfirmingId(targetId);
+    setConfirmError("");
+    setConfirmNotice("");
+    try {
+      await api("returns", "POST", { orderId: targetId, reason: reason.trim() });
+      setConfirmNotice("Đã gửi yêu cầu hoàn trả. Nhà sách sẽ xử lý trong thời gian sớm nhất.");
+      reload();
+    } catch (e) {
+      setConfirmError(e.message);
+    } finally {
+      setConfirmingId("");
+    }
+  }
+
+  function withinReturnWindow(order) {
+    if (order.status !== "DELIVERED" && order.status !== "COMPLETED") return false;
+    const base = order.deliveredAt || order.created;
+    if (!base) return true;
+    return Date.now() - new Date(base).getTime() <= 7 * 24 * 60 * 60 * 1000;
+  }
+
   return (
     <section className="orders-page">
       {id && <button className="back" onClick={onList}><Icon name="back" size={17} /> Đơn hàng của tôi</button>}
@@ -238,7 +269,7 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
         <article className="panel order-card" key={order.id}>
           <div className="heading order-card-head">
             <div>
-              <small className="order-id">Mã đơn #{order.id}</small>
+              <small className="order-id">Mã đơn {order.orderCode ? order.orderCode : `#${order.id}`}</small>
               {order.created && <time dateTime={order.created}>{orderDate.format(new Date(order.created))}</time>}
             </div>
             <h3 className="order-status" data-status={order.status}><span aria-hidden="true" />{status[order.status] ?? order.status}</h3>
@@ -267,6 +298,15 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
                 >
                   <Icon name="check" size={16} />{" "}
                   {confirmingId === order.id ? "Đang xác nhận…" : "Xác nhận đã nhận hàng"}
+                </button>
+              )}
+              {withinReturnWindow(order) && (
+                <button
+                  type="button"
+                  disabled={confirmingId === order.id}
+                  onClick={() => requestReturn(order.id)}
+                >
+                  Yêu cầu hoàn trả
                 </button>
               )}
               {!id && <button onClick={() => onOpen(order.id)} aria-label={`Xem chi tiết đơn ${order.id}`}>

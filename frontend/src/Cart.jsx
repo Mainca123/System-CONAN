@@ -177,12 +177,16 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
       if (payment === "ONLINE" && !onlinePaid) {
         throw new Error("Vui lòng quét mã QR và xác nhận đã thanh toán trực tuyến trước khi gửi đơn, hoặc đổi sang COD.");
       }
+      const sortedItems = items.map(({ sku, qty }) => ({ sku, qty })).sort((a, b) => a.sku - b.sku);
+      const snap = await api("orders/snapshot", "POST", sortedItems);
+      if (session !== sessionVersion()) return;
       const payload = {
         recipient: cleanRecipient,
         phone: cleanPhone,
         payment,
         ...addressPayload(address, true),
-        items: items.map(({ sku, qty }) => ({ sku, qty })).sort((a, b) => a.sku - b.sku),
+        items: sortedItems,
+        snapshotToken: snap?.token,
         ...(voucherPreview?.valid && voucherPreview.code ? { voucherCode: voucherPreview.code } : {}),
       };
 

@@ -18,11 +18,17 @@ public record OrderResponse(
     List<OrderLineResponse> items,
     Instant created,
     String voucherCode,
-    long discountTotal) {
+    long discountTotal,
+    String orderCode,
+    Instant paymentDeadline,
+    Instant deliveredAt,
+    Long receivedAmount,
+    String reconciliationState) {
 
   public OrderResponse(
       String id, String owner, String recipient, String address, String phone, String payment,
       OrderStatus status, long total, List<OrderLineResponse> items, Instant created) {
-    this(id, owner, recipient, address, phone, payment, status, total, items, created, null, 0L);
+    this(id, owner, recipient, address, phone, payment, status, total, items, created,
+        null, 0L, null, null, null, null, null);
   }
 }
