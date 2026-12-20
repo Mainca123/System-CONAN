@@ -1,0 +1,270 @@
+name: conan-microservices
+
+x-online-db-env: &online-db-env
+  ONLINE_DB_HOST: ${ONLINE_DB_HOST:?Set ONLINE_DB_HOST in root .env}
+  ONLINE_DB_PORT: ${ONLINE_DB_PORT:-4000}
+  ONLINE_DB_USER: ${ONLINE_DB_USER:?Set ONLINE_DB_USER in root .env}
+  ONLINE_DB_PASSWORD: ${ONLINE_DB_PASSWORD:?Set ONLINE_DB_PASSWORD in root .env}
+  ONLINE_DB_PARAMS: ${ONLINE_DB_PARAMS:-sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&characterEncoding=UTF-8}
+  BOOKSHOP_DB_NAME: ${BOOKSHOP_DB_NAME:-conan_bookshop}
+  DB_POOL_MIN: ${DB_POOL_MIN:-2}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+
+x-common-service-env: &common-service-env
+  BACKEND_HOST: 0.0.0.0
+  AUTH_TRUST_PROXY: "true"
+  AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+  RABBITMQ_ENABLED: ${RABBITMQ_ENABLED:-true}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:-conan}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-conan123}
+
+services:
+  # ===========================================================================
+  # API Gateway (Nginx)
+  # ===========================================================================
+  gateway:
+    image: ${IMAGE_REGISTRY:-conan-ms}/gateway:${IMAGE_TAG:-latest}
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8180}:80"
+    depends_on:
+      - identity-service
+      - catalog-service
+      - order-payment-service
+      - rag-ai-service
+      - frontend
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Frontend SPA (reuses ../frontend without modifying it)
+  # ===========================================================================
+  frontend:
+    image: ${IMAGE_REGISTRY:-conan-ms}/frontend:${IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Microservice 1: Identity Service (Auth + Accounts + Addresses)
+  # ===========================================================================
+  identity-service:
+    image: ${IMAGE_REGISTRY:-conan-ms}/identity-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: identity-service/Dockerfile
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8081
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      AUTH_ADMIN_EMAIL: ${AUTH_ADMIN_EMAIL:-admin@conan.vn}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-Admin@1234}
+      AUTH_ADMIN_SYNC_PASSWORD: ${AUTH_ADMIN_SYNC_PASSWORD:-false}
+      AUTH_STAFF_EMAIL: ${AUTH_STAFF_EMAIL:-staff@conan.vn}
+      AUTH_STAFF_PASSWORD: ${AUTH_STAFF_PASSWORD:-Staff@1234}
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/q/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Microservice 2: Catalog Service (Books, SKU, 2-Step Stock, Pricing, Promos)
+  # ===========================================================================
+  catalog-service:
+    image: ${IMAGE_REGISTRY:-conan-ms}/catalog-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: catalog-service/Dockerfile
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8082
+      CATALOG_DB_NAME: ${CATALOG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8082/q/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Microservice 3: Order & Payment Service (Orders, Vouchers, SePay, Returns)
+  # ===========================================================================
+  order-payment-service:
+    image: ${IMAGE_REGISTRY:-conan-ms}/order-payment-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: order-payment-service/Dockerfile
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8083
+      ORDERS_DB_NAME: ${ORDERS_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      IDENTITY_SERVICE_URL: http://identity-service:8081
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      SEPAY_MODE: ${SEPAY_MODE:-demo}
+      SEPAY_WEBHOOK_SECRET: ${SEPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+    ports:
+      - "8083:8083"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8083/q/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 25s
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Microservice 4: RAG AI Service (Python FastAPI + ChromaDB + RabbitMQ)
+  # ===========================================================================
+  rag-ai-service:
+    image: ${IMAGE_REGISTRY:-conan-ms}/rag-ai-service:${IMAGE_TAG:-latest}
+    build:
+      context: ./rag-ai-service
+      dockerfile: Dockerfile
+    environment:
+      <<: *online-db-env
+      RAG_DB_NAME: ${RAG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      ORDER_PAYMENT_SERVICE_URL: http://order-payment-service:8083
+      RABBITMQ_ENABLED: ${RABBITMQ_ENABLED:-true}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-conan}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-conan123}
+      LLM_API_URL: ${LLM_API_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-conan}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:0.5b}
+      MOCK_EMBEDDINGS: ${MOCK_EMBEDDINGS:-true}
+      CHROMA_DB_PATH: /app/data/chroma_db
+      AUTO_SYNC_ON_STARTUP: "true"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    volumes:
+      - rag-chroma-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Message Broker: RabbitMQ (AMQP + Management UI + Prometheus plugin)
+  # ===========================================================================
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-conan}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-conan123}
+    command: >
+      sh -c "rabbitmq-plugins enable --offline rabbitmq_prometheus && rabbitmq-server"
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+      - "15692:15692"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Monitoring: Prometheus + Grafana
+  # ===========================================================================
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/conan-microservices.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  # ===========================================================================
+  # Auto-Update Daemon: Watchtower (enable with: --profile autoupdate)
+  # Polls GHCR every 30s and performs rolling container updates automatically
+  # ===========================================================================
+  watchtower:
+    image: containrrr/watchtower:1.7.1
+    profiles: ["autoupdate"]
+    environment:
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: ${WATCHTOWER_POLL_INTERVAL:-30}
+      WATCHTOWER_ROLLING_RESTART: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  rag-chroma-data:
+  prometheus-data:
+  grafana-data:

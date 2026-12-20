@@ -1,0 +1,92 @@
+[
+  {
+    "id": 900001,
+    "title": "Thám tử lừng danh Conan – Tập 1",
+    "author": "Gosho Aoyama",
+    "genre": "Manga trinh thám",
+    "description": "Conan và Ran bắt đầu hành trình phá án sau khi Shinichi bị teo nhỏ.",
+    "demo": true,
+    "variants": [
+      {
+        "id": 910001,
+        "volume": 1,
+        "format": "Bìa mềm",
+        "price": 25000,
+        "effectivePrice": 25000,
+        "available": 12
+      }
+    ]
+  },
+  {
+    "id": 900002,
+    "title": "Magic Kaito – Siêu trộm Kaito Kid",
+    "author": "Gosho Aoyama",
+    "genre": "Manga trinh thám",
+    "description": "Kaito Kid gửi lời thách thức trước mỗi phi vụ đánh cắp bảo vật.",
+    "demo": true,
+    "variants": [
+      {
+        "id": 910002,
+        "volume": 1,
+        "format": "Bìa cứng",
+        "price": 120000,
+        "effectivePrice": 120000,
+        "available": 4
+      }
+    ]
+  },
+  {
+    "id": 900003,
+    "title": "Conan – Hồ sơ Haibara",
+    "author": "Gosho Aoyama",
+    "genre": "Manga trinh thám",
+    "description": "Haibara và Conan lần theo dấu vết của Tổ chức Áo Đen.",
+    "demo": true,
+    "variants": [
+      {
+        "id": 910003,
+        "volume": 18,
+        "format": "Bản đặc biệt",
+        "price": 135000,
+        "effectivePrice": 119000,
+        "available": 8
+      }
+    ]
+  },
+  {
+    "id": 900004,
+    "title": "Conan – Hồ sơ Akai",
+    "author": "Gosho Aoyama",
+    "genre": "Manga trinh thám",
+    "description": "Akai Shuichi điều tra Tổ chức Áo Đen cùng Conan.",
+    "demo": true,
+    "variants": [
+      {
+        "id": 910004,
+        "volume": 59,
+        "format": "Boxset",
+        "price": 280000,
+        "effectivePrice": 280000,
+        "available": 2
+      }
+    ]
+  },
+  {
+    "id": 900005,
+    "title": "Conan – Thám tử miền Tây",
+    "author": "Gosho Aoyama",
+    "genre": "Manga trinh thám",
+    "description": "Heiji Hattori và Conan cùng điều tra một vụ án ở Osaka.",
+    "demo": true,
+    "variants": [
+      {
+        "id": 910005,
+        "volume": 10,
+        "format": "Bìa mềm",
+        "price": 35000,
+        "effectivePrice": 35000,
+        "available": 0
+      }
+    ]
+  }
+]

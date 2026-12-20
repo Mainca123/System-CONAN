@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS checkout_recovery (
+  order_id CHAR(36) PRIMARY KEY,
+  items_json TEXT NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);

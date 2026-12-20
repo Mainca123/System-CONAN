@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS catalog_event_outbox (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  routing_key VARCHAR(64) NOT NULL,
+  payload LONGTEXT NOT NULL
+);
