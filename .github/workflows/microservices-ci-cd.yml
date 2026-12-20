@@ -87,6 +87,12 @@ jobs:
           - name: rag-ai-service
             context: microservices/rag-ai-service
             dockerfile: microservices/rag-ai-service/Dockerfile
+          - name: prometheus
+            context: microservices/monitoring
+            dockerfile: microservices/monitoring/Dockerfile.prometheus
+          - name: grafana
+            context: microservices/monitoring
+            dockerfile: microservices/monitoring/Dockerfile.grafana
     steps:
       - uses: actions/checkout@v4
 

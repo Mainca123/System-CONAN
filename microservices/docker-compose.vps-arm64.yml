@@ -168,10 +168,10 @@ services:
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v2.54.1
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/prometheus:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-prometheus
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -181,7 +181,8 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.2.2
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/grafana:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-grafana
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
@@ -190,8 +191,6 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/conan-microservices.json
     volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
