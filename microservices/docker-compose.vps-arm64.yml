@@ -1,0 +1,201 @@
+name: conan-microservices-vm2
+
+# =============================================================================
+# Dedicated Docker Compose for 2nd Free Azure VPS:
+#   Standard_B2pts_v2 (Arm64, 2 vCPU, 1 GiB RAM + 2 GB Swap, 64 GiB P6 SSD)
+#   Placed in the SAME VNet as `server-sg`, WITHOUT a 2nd Public IP ($0 total).
+#
+# Manage from existing Portainer (https://portainer.mainca-it.duckdns.org):
+#   1. Run Portainer Agent on VM2 (port 9001) & add Environment in Portainer
+#   2. Stacks -> + Add stack -> Repository:
+#        Compose path: microservices/docker-compose.vps-arm64.yml
+#        Enable Stack Webhook -> paste URL into GitHub Secret PORTAINER_WEBHOOK_URL
+#
+# Expose via existing Nginx Proxy Manager on `server-sg` (using VM2 Private IP):
+#   - conan.mainca-it.duckdns.org         -> <VM2_PRIVATE_IP>:8180
+#   - grafana-conan.mainca-it.duckdns.org -> <VM2_PRIVATE_IP>:3000
+#   - mq-conan.mainca-it.duckdns.org      -> <VM2_PRIVATE_IP>:15672
+# =============================================================================
+
+x-online-db-env: &online-db-env
+  ONLINE_DB_HOST: ${ONLINE_DB_HOST:?Set ONLINE_DB_HOST in Portainer stack env}
+  ONLINE_DB_PORT: ${ONLINE_DB_PORT:-4000}
+  ONLINE_DB_USER: ${ONLINE_DB_USER:?Set ONLINE_DB_USER in Portainer stack env}
+  ONLINE_DB_PASSWORD: ${ONLINE_DB_PASSWORD:?Set ONLINE_DB_PASSWORD in Portainer stack env}
+  ONLINE_DB_PARAMS: ${ONLINE_DB_PARAMS:-sslMode=VERIFY_IDENTITY&connectionTimeZone=UTC&characterEncoding=UTF-8}
+  BOOKSHOP_DB_NAME: ${BOOKSHOP_DB_NAME:-conan_bookshop}
+  DB_POOL_MIN: ${DB_POOL_MIN:-1}
+  DB_POOL_MAX: ${DB_POOL_MAX:-6}
+
+x-common-service-env: &common-service-env
+  BACKEND_HOST: 0.0.0.0
+  AUTH_TRUST_PROXY: "true"
+  AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+  SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+  RABBITMQ_ENABLED: ${RABBITMQ_ENABLED:-true}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:-conan}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-conan123}
+  JAVA_TOOL_OPTIONS: ${QUARKUS_JAVA_OPTS:--Xms48m -Xmx140m -XX:+UseSerialGC}
+
+services:
+  gateway:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/gateway:${IMAGE_TAG:-latest}
+    container_name: conan-gateway
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+    ports:
+      - "8180:80"
+    depends_on:
+      - identity-service
+      - catalog-service
+      - order-payment-service
+      - rag-ai-service
+      - frontend
+    mem_limit: 48m
+    restart: unless-stopped
+
+  frontend:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/frontend:${IMAGE_TAG:-latest}
+    container_name: conan-frontend
+    mem_limit: 48m
+    restart: unless-stopped
+
+  identity-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/identity-service:${IMAGE_TAG:-latest}
+    container_name: conan-identity
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8081
+      IDENTITY_DB_NAME: ${IDENTITY_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      AUTH_ADMIN_EMAIL: ${AUTH_ADMIN_EMAIL:-admin@conan.vn}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-Admin@1234}
+      AUTH_ADMIN_SYNC_PASSWORD: ${AUTH_ADMIN_SYNC_PASSWORD:-false}
+      AUTH_STAFF_EMAIL: ${AUTH_STAFF_EMAIL:-staff@conan.vn}
+      AUTH_STAFF_PASSWORD: ${AUTH_STAFF_PASSWORD:-Staff@1234}
+    mem_limit: 240m
+    restart: unless-stopped
+
+  catalog-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/catalog-service:${IMAGE_TAG:-latest}
+    container_name: conan-catalog
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8082
+      CATALOG_DB_NAME: ${CATALOG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    mem_limit: 240m
+    restart: unless-stopped
+
+  order-payment-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/order-payment-service:${IMAGE_TAG:-latest}
+    container_name: conan-orders
+    environment:
+      <<: [*online-db-env, *common-service-env]
+      PORT: 8083
+      ORDERS_DB_NAME: ${ORDERS_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      IDENTITY_SERVICE_URL: http://identity-service:8081
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      SEPAY_MODE: ${SEPAY_MODE:-demo}
+      SEPAY_WEBHOOK_SECRET: ${SEPAY_WEBHOOK_SECRET:-}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      identity-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+    mem_limit: 240m
+    restart: unless-stopped
+
+  rag-ai-service:
+    image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/rag-ai-service:${IMAGE_TAG:-latest}
+    container_name: conan-rag-ai
+    environment:
+      <<: *online-db-env
+      RAG_DB_NAME: ${RAG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
+      CATALOG_SERVICE_URL: http://catalog-service:8082
+      ORDER_PAYMENT_SERVICE_URL: http://order-payment-service:8083
+      RABBITMQ_ENABLED: ${RABBITMQ_ENABLED:-true}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-conan}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-conan123}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_API_URL: ${LLM_API_URL:-https://9router.mainca-it.duckdns.org/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-conan}
+      MOCK_EMBEDDINGS: ${MOCK_EMBEDDINGS:-true}
+      CHROMA_DB_PATH: /app/data/chroma_db
+      AUTO_SYNC_ON_STARTUP: "true"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      catalog-service:
+        condition: service_started
+    volumes:
+      - rag-chroma-data:/app/data
+    mem_limit: 260m
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: conan-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-conan}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-conan123}
+      RABBITMQ_VM_MEMORY_HIGH_WATERMARK: "128MiB"
+    command: >
+      sh -c "rabbitmq-plugins enable --offline rabbitmq_prometheus && rabbitmq-server"
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    mem_limit: 180m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: conan-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=3d"
+      - "--storage.tsdb.retention.size=256MB"
+    mem_limit: 128m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: conan-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/conan-microservices.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    mem_limit: 160m
+    restart: unless-stopped
+
+volumes:
+  rag-chroma-data:
+  prometheus-data:
+  grafana-data:
