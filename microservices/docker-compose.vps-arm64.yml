@@ -44,6 +44,7 @@ x-common-service-env: &common-service-env
 services:
   gateway:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/gateway:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-gateway
     environment:
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
@@ -60,12 +61,14 @@ services:
 
   frontend:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/frontend:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-frontend
     mem_limit: 48m
     restart: unless-stopped
 
   identity-service:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/identity-service:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-identity
     environment:
       <<: [*online-db-env, *common-service-env]
@@ -81,6 +84,7 @@ services:
 
   catalog-service:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/catalog-service:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-catalog
     environment:
       <<: [*online-db-env, *common-service-env]
@@ -94,6 +98,7 @@ services:
 
   order-payment-service:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/order-payment-service:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-orders
     environment:
       <<: [*online-db-env, *common-service-env]
@@ -115,6 +120,7 @@ services:
 
   rag-ai-service:
     image: ${IMAGE_REGISTRY:-ghcr.io/mainca123/conan-ms}/rag-ai-service:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: conan-rag-ai
     environment:
       <<: *online-db-env
