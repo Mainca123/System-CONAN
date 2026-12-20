@@ -39,7 +39,7 @@ x-common-service-env: &common-service-env
   RABBITMQ_PORT: 5672
   RABBITMQ_USER: ${RABBITMQ_USER:-conan}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-conan123}
-  JAVA_TOOL_OPTIONS: ${QUARKUS_JAVA_OPTS:--Xms48m -Xmx140m -XX:+UseSerialGC}
+  JAVA_TOOL_OPTIONS: ${QUARKUS_JAVA_OPTS:--Xms48m -Xmx128m -XX:+UseSerialGC}
 
 services:
   gateway:
@@ -79,7 +79,7 @@ services:
       AUTH_ADMIN_SYNC_PASSWORD: ${AUTH_ADMIN_SYNC_PASSWORD:-false}
       AUTH_STAFF_EMAIL: ${AUTH_STAFF_EMAIL:-staff@conan.vn}
       AUTH_STAFF_PASSWORD: ${AUTH_STAFF_PASSWORD:-Staff@1234}
-    mem_limit: 240m
+    mem_limit: 300m
     restart: unless-stopped
 
   catalog-service:
@@ -92,7 +92,7 @@ services:
       CATALOG_DB_NAME: ${CATALOG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
     depends_on:
       - rabbitmq
-    mem_limit: 240m
+    mem_limit: 300m
     restart: unless-stopped
 
   order-payment-service:
@@ -111,7 +111,7 @@ services:
       - rabbitmq
       - identity-service
       - catalog-service
-    mem_limit: 240m
+    mem_limit: 300m
     restart: unless-stopped
 
   rag-ai-service:
