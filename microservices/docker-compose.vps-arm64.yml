@@ -91,8 +91,7 @@ services:
       PORT: 8082
       CATALOG_DB_NAME: ${CATALOG_DB_NAME:-${BOOKSHOP_DB_NAME:-conan_bookshop}}
     depends_on:
-      rabbitmq:
-        condition: service_healthy
+      - rabbitmq
     mem_limit: 240m
     restart: unless-stopped
 
@@ -109,12 +108,9 @@ services:
       SEPAY_MODE: ${SEPAY_MODE:-demo}
       SEPAY_WEBHOOK_SECRET: ${SEPAY_WEBHOOK_SECRET:-}
     depends_on:
-      rabbitmq:
-        condition: service_healthy
-      identity-service:
-        condition: service_started
-      catalog-service:
-        condition: service_started
+      - rabbitmq
+      - identity-service
+      - catalog-service
     mem_limit: 240m
     restart: unless-stopped
 
@@ -141,10 +137,8 @@ services:
       CHROMA_DB_PATH: /app/data/chroma_db
       AUTO_SYNC_ON_STARTUP: "true"
     depends_on:
-      rabbitmq:
-        condition: service_healthy
-      catalog-service:
-        condition: service_started
+      - rabbitmq
+      - catalog-service
     volumes:
       - rag-chroma-data:/app/data
     mem_limit: 260m
@@ -156,15 +150,13 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-conan}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-conan123}
-      RABBITMQ_VM_MEMORY_HIGH_WATERMARK: "128MiB"
-    command: >
-      sh -c "rabbitmq-plugins enable --offline rabbitmq_prometheus && rabbitmq-server"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
-      timeout: 5s
-      retries: 6
-    mem_limit: 180m
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    mem_limit: 320m
     restart: unless-stopped
 
   prometheus:
