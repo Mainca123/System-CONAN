@@ -58,7 +58,7 @@ jobs:
 
       - name: Run pytest
         working-directory: microservices/rag-ai-service
-        run: pytest -v
+        run: python -m pytest -v
 
   build-and-push-images:
     name: Build & Push Docker Images to GHCR
