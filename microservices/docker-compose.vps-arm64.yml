@@ -48,7 +48,7 @@ services:
     environment:
       INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-conan-internal-dev-secret}
     ports:
-      - "8180:80"
+      - "80:80"
     depends_on:
       - identity-service
       - catalog-service
@@ -153,8 +153,6 @@ services:
       RABBITMQ_VM_MEMORY_HIGH_WATERMARK: "128MiB"
     command: >
       sh -c "rabbitmq-plugins enable --offline rabbitmq_prometheus && rabbitmq-server"
-    ports:
-      - "15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
@@ -182,14 +180,13 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://grafana.maincadev.me}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/conan-microservices.json
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-    ports:
-      - "3000:3000"
     depends_on:
       - prometheus
     mem_limit: 160m
