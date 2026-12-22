@@ -7,6 +7,7 @@ const ALLOWED_VIEWS = {
   overview: new Set(["overview"]),
   accounts: new Set(["list", "create", "detail", "edit", "reset"]),
   books: new Set(["list", "create", "detail", "edit", "volumes", "add-volume", "adjust"]),
+  genres: new Set(["list", "create", "detail", "edit"]),
   "stock-logs": new Set(["list", "detail"]),
   promotions: new Set(["list", "create", "detail", "edit"]),
   vouchers: new Set(["list", "create", "detail", "edit-status", "distribute"]),
@@ -35,7 +36,7 @@ function parentRouteFor(route) {
     if ((view === "edit" || view === "reset") && id) return { tab, view: "detail", id };
     if (view !== "list") return { tab, view: "list" };
   }
-  if (tab === "promotions") {
+  if (tab === "promotions" || tab === "genres") {
     if (view === "edit" && id) return { tab, view: "detail", id };
     if (view !== "list") return { tab, view: "list" };
   }

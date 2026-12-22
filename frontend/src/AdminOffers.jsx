@@ -69,11 +69,19 @@ function DiscountFields({ row, voucher = false }) {
 }
 
 function TargetPicker({ catalog, initial, selection, setSelection }) {
+  const genresResource = useResource("catalog/genres");
   const [query, setQuery] = useState("");
   const { type, values } = selection;
   const [selectedOnly, setSelectedOnly] = useState(false);
   const selectedKeys = new Set(values.map(value => value.toLowerCase()));
   const choices = new Map();
+  if (type === "GENRE") {
+    for (const item of genresResource.data || []) {
+      const value = item.name;
+      if (!value || choices.has(value.toLowerCase())) continue;
+      choices.set(value.toLowerCase(), { value, label: value });
+    }
+  }
   for (const book of catalog.data || []) {
     const value = type === "BOOK" ? String(book.id) : type === "AUTHOR" ? book.author : book.genre;
     if (!value || choices.has(value.toLowerCase())) continue;
@@ -206,6 +214,11 @@ function CampaignDetail({ row, catalog, reload, names }) {
 }
 
 function VoucherForm({ reload, catalog }) {
+  const genresResource = useResource("catalog/genres");
+  const genreChoices = [...new Set([
+    ...(genresResource.data || []).map(g => g.name).filter(Boolean),
+    ...(catalog.data || []).map(row => row.genre).filter(Boolean),
+  ])].sort((a, b) => a.localeCompare(b, "vi"));
   async function save(fields) {
     const code = fields.code.trim().toUpperCase();
     if (!code || code.length > 50) throw new Error("Vui lòng nhập mã giảm giá từ 1 đến 50 ký tự.");
@@ -228,8 +241,12 @@ function VoucherForm({ reload, catalog }) {
       <label>Số lượt tối đa mỗi khách<input name="usageLimitPerUser" type="number" min="1" max="2147483647" placeholder="Không giới hạn" /></label>
     </div>
     <label>Ai được dùng mã?<select name="visibility"><Options domain="visibility" values={visibility} /></select></label>
-    <label>Thể loại áp dụng<input name="applicableGenre" list="genres" maxLength={80} placeholder="Bỏ trống để áp dụng cho mọi thể loại" /></label>
-    <datalist id="genres">{[...new Set(catalog.data?.map(row => row.genre))].map(genre => <option key={genre} value={genre} />)}</datalist>
+    <label>Thể loại áp dụng
+      <select name="applicableGenre" defaultValue="">
+        <option value="">Mọi thể loại</option>
+        {genreChoices.map(genre => <option key={genre} value={genre}>{genre}</option>)}
+      </select>
+    </label>
     <label><input type="checkbox" name="active" defaultChecked />Bật mã giảm giá</label>
   </AdminForm>;
 }

@@ -204,4 +204,55 @@ class CatalogContractTest {
         .header("X-Internal-Auth",SECRET).header("X-User-Role","admin").body(book)
         .post("/api/catalog").then().statusCode(200).body("title",equalTo("Gateway test"));
   }
+
+  @Test
+  void managesGenresWithValidationRenameCascadeAndDeleteGuard() {
+    given().get("/api/catalog/genres").then().statusCode(200)
+        .body("size()", greaterThanOrEqualTo(12))
+        .body("name", hasItems("Trinh thám", "Kỳ ảo", "Hành động"));
+
+    writeAs("staff", new GenreRequest("Tiên hiệp", "Tu tiên")).post("/api/catalog/genres")
+        .then().statusCode(403);
+
+    int genreId = writeAs("admin", new GenreRequest("Tiên hiệp", "Truyện tu luyện"))
+        .post("/api/catalog/genres").then().statusCode(201)
+        .body("name", equalTo("Tiên hiệp"))
+        .body("active", equalTo(true))
+        .body("bookCount", equalTo(0))
+        .extract().path("id");
+
+    // Duplicate case-insensitive name rejected
+    writeAs("admin", new GenreRequest("tiên hiệp", "Trùng")).post("/api/catalog/genres")
+        .then().statusCode(409);
+
+    // Create a book using the new genre
+    int bookId = writeAs("admin", new BookRequest("Đỉnh phong", "Tác giả", "Tiên hiệp", "Mô tả"))
+        .post("/api/catalog").then().statusCode(200).extract().path("id");
+
+    // Deleting a genre currently used by an active book is blocked
+    writeAs("admin", Map.of()).delete("/api/catalog/genres/{id}", genreId)
+        .then().statusCode(409);
+
+    // Renaming cascades to books and evicts cache
+    writeAs("admin", new GenreRequest("Huyền huyễn", "Mô tả mới"))
+        .put("/api/catalog/genres/{id}", genreId).then().statusCode(200)
+        .body("name", equalTo("Huyền huyễn"))
+        .body("bookCount", equalTo(1));
+    given().get("/api/catalog/{id}", bookId).then().statusCode(200)
+        .body("genre", equalTo("Huyền huyễn"));
+
+    // Hiding removes from public list but keeps in admin list
+    writeAs("admin", new GenreActiveRequest(false))
+        .patch("/api/catalog/genres/{id}/active", genreId).then().statusCode(200)
+        .body("active", equalTo(false));
+    given().get("/api/catalog/genres").then().statusCode(200)
+        .body("id", not(hasItem(genreId)));
+    given().header("X-Internal-Auth", SECRET).header("X-User-Id", "admin").header("X-User-Role", "admin")
+        .get("/api/catalog/genres/admin").then().statusCode(200)
+        .body("find { it.id == " + genreId + " }.active", equalTo(false));
+
+    // Archive book -> genre bookCount becomes 0 -> delete succeeds
+    writeAs("admin", Map.of()).delete("/api/catalog/{id}", bookId).then().statusCode(204);
+    writeAs("admin", Map.of()).delete("/api/catalog/genres/{id}", genreId).then().statusCode(204);
+  }
 }

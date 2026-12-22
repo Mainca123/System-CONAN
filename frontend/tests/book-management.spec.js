@@ -48,6 +48,14 @@ async function mockCatalog(page, role = "admin") {
         return route.fulfill({ json: { available: variant.available } });
       }
     }
+    if (path === "catalog/genres" && method === "GET") {
+      return route.fulfill({ json: [
+        { id: 1, name: "Trinh thám", active: true, bookCount: 1 },
+        { id: 2, name: "Kỳ ảo", active: true, bookCount: 1 },
+        { id: 3, name: "Học đường", active: true, bookCount: 0 },
+        { id: 4, name: "Đời thường", active: true, bookCount: 0 },
+      ] });
+    }
     if (path === "catalog" && method === "GET") {
       const books = [
         { id: 1, title: "Thư viện lúc không giờ", genre: "Trinh thám", author: "Hạ An", price: 75000, available: 0, coverUrl: broken },
@@ -96,7 +104,7 @@ async function startBook(page) {
   await expect(page.getByRole("table")).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: "Thêm phiên bản đầu tiên" })).not.toBeChecked();
   await page.getByLabel("Tên bộ truyện").fill(basic.title);
-  await page.getByRole("combobox", { name: "Thể loại", exact: true }).fill(basic.genre);
+  await page.getByRole("combobox", { name: "Thể loại", exact: true }).selectOption(basic.genre);
   await page.getByLabel("Tác giả").fill(basic.author);
   await page.getByLabel("Mô tả").fill(basic.description);
 }

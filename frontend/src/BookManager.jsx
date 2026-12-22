@@ -17,16 +17,21 @@ export function Fields({ value, set, fields, genreOptions = genres }) {
   const prefix = useId();
   return Object.entries(fields).map(([field, [label, maxLength]]) => {
     const props = {
-      id: prefix + field, name: field, required: true, maxLength, value: value[field] ?? "",
+      id: prefix + field, name: field, required: true, value: value[field] ?? "",
       onChange: event => set({ ...value, [field]: event.target.value }),
     };
+    const currentGenre = field === "genre" ? (value.genre ?? "") : "";
+    const missingCurrent = field === "genre" && currentGenre && !genreOptions.includes(currentGenre);
     return <div key={field} className="admin-field">
       <label htmlFor={props.id}>{label}</label>
-      {["body", "description"].includes(field) ? <textarea {...props} rows={5} />
-        : <input {...props} pattern=".*\S.*" list={field === "genre" ? prefix + "genres" : undefined} />}
-      {field === "genre" && <datalist id={prefix + "genres"}>
-        {genreOptions.map(genre => <option key={genre} value={genre} />)}
-      </datalist>}
+      {["body", "description"].includes(field) ? <textarea {...props} maxLength={maxLength} rows={5} />
+        : field === "genre" ? (
+          <select {...props}>
+            <option value="">-- Chọn thể loại --</option>
+            {missingCurrent && <option value={currentGenre}>{currentGenre} (đã ẩn)</option>}
+            {genreOptions.map(genre => <option key={genre} value={genre}>{genre}</option>)}
+          </select>
+        ) : <input {...props} maxLength={maxLength} pattern=".*\S.*" />}
     </div>;
   });
 }
@@ -225,6 +230,7 @@ export default function BookManager({ catalog, allowArchive = true }) {
   const nested = view !== "list" && view !== "create";
   const current = [view, id, variant].join(":");
   const resource = useResource(nested ? "catalog/" + encodeURIComponent(id) : null, 0, [surface, userId, current].join(":"));
+  const genresResource = useResource("catalog/genres", 0, [surface, userId].join(":"));
   const [result, setResult] = useState(null);
   const reloadCatalog = catalog.reload;
   useEffect(() => {
@@ -244,13 +250,17 @@ export default function BookManager({ catalog, allowArchive = true }) {
     go(target, { force: true, replace: true });
   }
   const book = resource.data;
-  const options = [...new Set([...genres, ...(catalog.data || []).map(b => b.genre).filter(Boolean)])].sort(compareText);
+  const activeGenres = (genresResource.data?.length
+    ? genresResource.data.map(g => g.name).filter(Boolean)
+    : [...new Set([...genres, ...(catalog.data || []).map(b => b.genre).filter(Boolean)])]
+  ).sort(compareText);
+  const filterOptions = [...new Set([...activeGenres, ...(catalog.data || []).map(b => b.genre).filter(Boolean)])].sort(compareText);
   const notice = result?.route === current ? result : null;
   let screen;
-  if (view === "list") screen = <BookList catalog={catalog} options={options} />;
-  else if (view === "create") screen = <BookForm key="create" options={options} finish={finish} />;
+  if (view === "list") screen = <BookList catalog={catalog} options={filterOptions} />;
+  else if (view === "create") screen = <BookForm key="create" options={activeGenres} finish={finish} />;
   else if (!book || String(book.id) !== id) screen = <MissingRecord title="Thông tin bộ truyện" resource={resource} onBack={() => go({ view: "list" })} />;
-  else if (view === "edit") screen = <BookForm key={id} initial={book} options={options} finish={finish} />;
+  else if (view === "edit") screen = <BookForm key={id} initial={book} options={activeGenres} finish={finish} />;
   else if (view === "detail") screen = <BookDetail key={id} book={book} allowArchive={allowArchive} finish={finish} />;
   else screen = <VolumeManagement book={book} resource={resource} finish={finish} draft={notice?.draft} />;
   return <section className="ops">

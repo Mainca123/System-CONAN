@@ -8,6 +8,7 @@ import { foldVietnamese, formatNumber, labelFor } from "./portalLabels";
 import { useResource } from "./useResource";
 
 const Accounts = lazy(() => import("./AdminAccounts"));
+const Genres = lazy(() => import("./AdminGenres"));
 const Offers = lazy(() => import("./AdminOffers"));
 const Assistant = lazy(() => import("./AdminAI"));
 const StockLogs = lazy(() => import("./AdminStockLogs"));
@@ -15,6 +16,7 @@ const StockLogs = lazy(() => import("./AdminStockLogs"));
 const navItems = [
   { group: "Tổng quan", id: "overview", label: "Tổng quan hệ thống", icon: "layers" },
   { group: "Sách và kho", id: "books", label: "Bộ truyện và kho", icon: "book" },
+  { group: "Sách và kho", id: "genres", label: "Thể loại truyện", icon: "tag" },
   { group: "Sách và kho", id: "stock-logs", label: "Nhật ký kho", icon: "box" },
   { group: "Ưu đãi", id: "promotions", label: "Chiến dịch khuyến mãi", icon: "megaphone" },
   { group: "Ưu đãi", id: "vouchers", label: "Mã giảm giá", icon: "ticket" },
@@ -220,7 +222,7 @@ function Overview({ catalog }) {
     <section className="portal-card admin-shortcuts">
       <h2>Thao tác nhanh</h2>
       <div className="admin-actions">
-        {[["books", "Thêm bộ truyện"], ["accounts", "Tạo tài khoản"], ["promotions", "Tạo chiến dịch khuyến mãi"],
+        {[["books", "Thêm bộ truyện"], ["genres", "Thêm thể loại"], ["accounts", "Tạo tài khoản"], ["promotions", "Tạo chiến dịch khuyến mãi"],
           ["vouchers", "Tạo mã giảm giá"], ["ai", "Thêm tài liệu AI"]].map(([tab, label]) =>
           <button key={tab} onClick={() => go({ tab, view: "create" })}>
             <Icon name={navItems.find(item => item.id === tab).icon} size={18} />{label}
@@ -264,6 +266,7 @@ function AdminWorkspace({ catalog, user, onAuthSuccess, onLogout }) {
       <Suspense fallback={<p role="status">Đang tải…</p>}>
         {tab === "overview" && <Overview catalog={catalog} />}
         {tab === "books" && <BookManager catalog={catalog} allowArchive />}
+        {tab === "genres" && <Genres catalog={catalog} />}
         {tab === "reconciliation" && <ReconciliationPanel isAdmin onUpdated={catalog.reload} />}
         {tab === "returns" && <ReturnsPanel onUpdated={catalog.reload} />}
         {tab === "accounts" && <Accounts user={user} updateIdentity={onAuthSuccess} />}

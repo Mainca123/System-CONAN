@@ -10,8 +10,17 @@ async function setup(page, tab = "overview") {
     id: "u" + i, email: "user" + i + "@example.test", displayName: "Độc giả " + String(i).padStart(2, "0"), role: "customer", active: true,
   }));
   users.push({ ...admin });
+  const genreRows = [
+    { id: 1, name: "Phiêu lưu", description: "Hành trình kỳ thú", active: true, bookCount: 1, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" },
+    ...Array.from({ length: 11 }, (_, i) => ({
+      id: i + 2, name: "Thể loại " + String(i + 2).padStart(2, "0"), description: "Mô tả " + (i + 2), active: true, bookCount: 0,
+      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    })),
+  ];
   const data = {
     "auth/me": admin, "admin/users": users, catalog: books, "admin/promotions": [], "vouchers/admin": [],
+    "catalog/genres": genreRows.filter(g => g.active),
+    "catalog/genres/admin": genreRows,
     "assistant/documents": [{ id: "book-42", title: "Đảo bí ẩn", source: "Danh mục", body: "Sách phiêu lưu", version: 1 }],
     "assistant/settings": { enabled: true, hasApiKey: true, chromaDocsCount: 5, llmModel: "demo", temperature: 0.3, maxTokens: 400 },
     "catalog/stock-logs": Array.from({ length: 21 }, (_, i) => ({
@@ -38,6 +47,29 @@ async function setup(page, tab = "overview") {
       return route.fulfill({ json: { intent: "REVENUE", metrics: { todayRevenue: 1234000, totalOrders: 7 }, answer: "Báo cáo" } });
     }
     if (path === "assistant/settings") return route.fulfill({ json: { ...data[path], ...body } });
+    if (path.startsWith("catalog/genres")) {
+      const [, gid, gcmd] = path.match(/^catalog\/genres(?:\/([^/]+))?(?:\/(.+))?$/) || [];
+      if (!gid) {
+        const item = {
+          id: genreRows.length + 100, name: body.name, description: body.description, active: true, bookCount: 0,
+          createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-02T00:00:00Z",
+        };
+        genreRows.push(item);
+        data["catalog/genres"] = genreRows.filter(g => g.active);
+        return route.fulfill({ status: 201, json: item });
+      }
+      const item = genreRows.find(g => String(g.id) === gid);
+      if (!item) return route.fulfill({ status: 404 });
+      if (method === "DELETE") {
+        genreRows.splice(genreRows.indexOf(item), 1);
+        data["catalog/genres"] = genreRows.filter(g => g.active);
+        return route.fulfill({ status: 204 });
+      }
+      if (gcmd === "active") item.active = body.active;
+      else Object.assign(item, body);
+      data["catalog/genres"] = genreRows.filter(g => g.active);
+      return route.fulfill({ json: item });
+    }
     const [, collection, id, command] = path.match(/^(admin\/users|vouchers\/admin|admin\/promotions|assistant\/documents)(?:\/([^/]+))?(?:\/(.+))?$/) || [];
     if (!collection) return route.fulfill({ status: 404 });
     const rows = data[collection];
@@ -265,4 +297,53 @@ test("a dirty draft survives sidebar and browser Back cancellation", async ({ pa
   await button(page, "Quay lại danh sách").click();
   await button(page, "Bỏ thay đổi").click();
   await heading(page, "Chiến dịch khuyến mãi");
+});
+
+test("genre management separates list, create, detail, edit, hide/show and protects in-use deletion", async ({ page }) => {
+  const state = await setup(page, "genres");
+  const main = page.getByRole("main");
+  await heading(page, "Thể loại truyện");
+  await expect(main.locator("tbody tr")).toHaveCount(10);
+  await button(page, "Trang sau").click();
+  await expect(main.locator(".portal-pagination-summary")).toContainText("11–12");
+
+  // Create new genre on separate screen
+  await button(main, "Thêm thể loại").click();
+  await heading(page, "Thêm thể loại");
+  await main.getByLabel("Tên thể loại").fill("Tiên hiệp");
+  await main.getByLabel("Mô tả ngắn (tùy chọn)").fill("Truyện tu luyện giả tưởng");
+  await button(main, "Tạo thể loại").click();
+  await heading(page, "Chi tiết thể loại");
+  await expect(main).toContainText("Tiên hiệp");
+
+  // Edit genre on separate screen
+  await button(main, "Chỉnh sửa").click();
+  await heading(page, "Chỉnh sửa thể loại");
+  await main.getByLabel("Tên thể loại").fill("Huyền huyễn");
+  await button(main, "Lưu thay đổi").click();
+  await heading(page, "Chi tiết thể loại");
+  await expect(main).toContainText("Huyền huyễn");
+
+  // Hide and show genre
+  await button(main, "Ẩn thể loại").click();
+  await button(page.getByRole("dialog"), "Ẩn thể loại").click();
+  await expect(button(main, "Hiển thị lại")).toBeVisible();
+
+  // Delete unused genre -> back to list
+  await button(main, "Xóa thể loại").click();
+  await button(page.getByRole("dialog"), "Xóa thể loại").click();
+  await heading(page, "Thể loại truyện");
+
+  // In-use genre cannot be deleted
+  await main.getByRole("searchbox").fill("phieu luu");
+  await expect(main.locator("tbody tr")).toHaveCount(1);
+  await button(main, "Xem chi tiết").click();
+  await expect(button(main, "Xóa thể loại")).toBeDisabled();
+  expect(state.writes.map(w => `${w.method} ${w.path}`)).toEqual([
+    "POST catalog/genres",
+    "PUT catalog/genres/112",
+    "PATCH catalog/genres/112/active",
+    "DELETE catalog/genres/112",
+  ]);
+  expect(state.errors).toEqual([]);
 });
