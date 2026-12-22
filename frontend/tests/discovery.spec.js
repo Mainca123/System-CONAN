@@ -8,11 +8,14 @@ const books = [
 ];
 
 const variant = { id: 12, volume: 2, edition: "Bìa mềm", price: 40000, available: 4 };
-const reader = { id: "demo", displayName: "Bạn đọc", role: "reader", email: "demo@example.test" };
+const reader = { id: "demo", displayName: "Bạn đọc", role: "customer", email: "demo@example.test" };
 
 test.beforeEach(async ({ page }) => {
+  let signedIn = true;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
+    if (path === "auth/logout") signedIn = false;
+    if (path === "auth/me" && !signedIn) return route.fulfill({ status: 401 });
     const responses = {
       "auth/me": reader,
       "auth/logout": {},

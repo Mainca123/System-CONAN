@@ -83,14 +83,15 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
         });
         setInfo(res.message);
         onSwitch("login");
-      } else if (registering) {
-        const { confirmPassword: _, ...payload } = data;
-        onSuccess(await api("auth/register", "POST", payload));
       } else {
-        onSuccess(await api("auth/login", "POST", data));
+        const { confirmPassword: _, ...payload } = data;
+        const account = await api(registering ? "auth/register" : "auth/login", "POST", payload);
+        const rejection = await onSuccess(account);
+        if (typeof rejection === "string" && rejection) setError(rejection);
+        else onClose();
       }
     } catch (e) {
-      setError(e.message);
+      setError(e.message || String(e));
     } finally {
       setBusy(false);
     }
@@ -111,7 +112,7 @@ export default function AuthDialog({ mode, message, onClose, onSwitch, onSuccess
       {message && <p className="inline-error">{message}</p>}
       {info && <p role="status" className="auth-notice">{info}</p>}
       {error && <p role="alert" className="alert">{error}</p>}
-      <form className="auth-form" onSubmit={submit}>
+      <form className="auth-form" key={mode} onSubmit={submit}>
         <fieldset disabled={busy}>
           {registering && (
             <label>

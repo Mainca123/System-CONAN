@@ -28,7 +28,16 @@ const paths = {
   cart: "/gio-hang",
 };
 
+function currentSurface() {
+  const segment = window.location.pathname.split("/")[1];
+  if (segment === "quan-tri") return "admin";
+  if (segment === "nha-sach") return "bookstore";
+  return "customer";
+}
+
 function readRoute() {
+  const surface = currentSurface();
+  if (surface !== "customer") return { page: surface };
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   const match = /^\/(truyen|don-hang)\/([a-zA-Z0-9-]+)$/.exec(path);
   if (match) return { page: match[1] === "truyen" ? "book" : "orders", id: match[2] };
@@ -60,7 +69,25 @@ function readCart(user) {
 }
 
 function App() {
-  const [{ user, cart }, setSession] = useState(() => ({ user: undefined, cart: readCart() }));
+  const [surface, setSurface] = useState(currentSurface);
+  useEffect(() => {
+    const update = () => setSurface(currentSurface());
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, []);
+  return <Surface key={surface} surface={surface} />;
+}
+
+const wrongShopRole = "Tài khoản này không dùng để mua hàng. Vui lòng đăng nhập bằng tài khoản khách hàng.";
+
+function Surface({ surface }) {
+  const shopping = surface === "customer";
+  const [{ identity, cart }, setSession] = useState(() => ({ identity: undefined, cart: shopping ? readCart() : [] }));
+  const incompatible = shopping && identity && identity.role !== "customer";
+  const user = !shopping || identity?.role === "customer" || identity === undefined ? identity : null;
+  const [lookupError, setLookupError] = useState(false);
+  const generation = useRef(0);
+  const channel = useRef(null);
   const [route, setRoute] = useState(readRoute);
   const [authMode, setAuthMode] = useState(null);
   const [authMessage, setAuthMessage] = useState("");
@@ -82,56 +109,96 @@ function App() {
   useEffect(() => {
     if (page === "cart") setCartMounted(true);
   }, [page]);
-  const admin = user?.role === "admin";
-  const staff = user?.role === "staff" || admin;
   const privatePage = page === "orders" || page === "account";
 
-  const changeSession = useCallback((nextUser) => {
-    activeUser.current = nextUser;
-    advanceSession();
-    setPlacedOrder((current) => current?.owner === nextUser?.id ? current : null);
+  const changeSession = useCallback((next, broadcast = false) => {
+    if (currentSurface() !== surface) return;
+    generation.current++;
+    if (broadcast) channel.current?.postMessage("invalidate");
+    const previous = activeUser.current;
+    activeUser.current = next;
+    setLookupError(false);
+    if (previous?.id !== next?.id || previous?.role !== next?.role || broadcast) advanceSession();
+    setPlacedOrder((current) => current?.owner === next?.id ? current : null);
     setSession((current) => {
-      if (current.user?.id === nextUser?.id) return { user: nextUser, cart: current.cart };
-      const stored = readCart(nextUser);
-      return { user: nextUser, cart: nextUser && !current.user ? mergeCart(stored, current.cart) : stored };
+      if (!shopping) return { identity: next, cart: [] };
+      const oldCustomer = current.identity?.role === "customer" ? current.identity : null;
+      const customer = next?.role === "customer" ? next : null;
+      if (oldCustomer?.id === customer?.id) return { ...current, identity: next };
+      const stored = readCart(customer);
+      return { identity: next, cart: customer && !oldCustomer ? mergeCart(stored, current.cart) : stored };
     });
-  }, []);
+  }, [shopping, surface]);
 
-  useEffect(() => {
-    let active = true;
-    currentUser().then(
-      (nextUser) => { if (active) changeSession(nextUser); },
-      () => { if (active) changeSession(null); },
-    );
-    return () => { active = false; };
-  }, [changeSession]);
-
-  useEffect(() => {
-    if (!user) return;
-    function reauthenticate() {
+  const verify = useCallback(async () => {
+    const request = ++generation.current;
+    try {
+      const next = await currentUser();
+      if (request !== generation.current) return;
+      if (next && activeUser.current?.id !== next.id) setAuthMode(null);
+      if (!shopping && activeUser.current && activeUser.current.id !== next?.id) {
+        window.history.replaceState(null, "", paths[surface]);
+        setRoute(readRoute());
+      }
+      changeSession(next);
+    } catch {
+      if (request !== generation.current) return;
       changeSession(null);
-      const currentPage = readRoute().page;
-      if (currentPage === "admin" || currentPage === "bookstore") return;
-      setAuthMessage("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.");
-      setAuthMode("login");
+      setLookupError(true);
+    }
+  }, [changeSession, shopping, surface]);
+
+  useEffect(() => {
+    verify();
+    const events = typeof BroadcastChannel === "function" ? new BroadcastChannel("conan-session") : null;
+    channel.current = events;
+    if (events) events.onmessage = verify;
+    const visible = () => { if (!document.hidden) verify(); };
+    const restored = (event) => { if (event.persisted) verify(); };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", restored);
+    return () => {
+      generation.current++;
+      events?.close();
+      channel.current = null;
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [verify]);
+
+  function clearPortal() {
+    window.history.replaceState(null, "", paths[surface]);
+    setRoute(readRoute());
+  }
+
+  useEffect(() => {
+    if (!identity) return;
+    function reauthenticate() {
+      if (currentSurface() !== surface) return;
+      changeSession(null);
+      setAuthMessage("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+      if (shopping) setAuthMode("login");
+      else clearPortal();
     }
     window.addEventListener(sessionExpired, reauthenticate);
     return () => window.removeEventListener(sessionExpired, reauthenticate);
-  }, [user, changeSession]);
+  }, [identity, changeSession, surface, shopping]);
 
   useEffect(() => {
+    if (!shopping || incompatible || identity === undefined || currentSurface() !== surface) return;
     saveLocal(cartStorage(user), cart);
-    if (user) saveLocal(guestCartKey);
-  }, [user, cart]);
+    if (user?.role === "customer") saveLocal(guestCartKey);
+  }, [shopping, surface, incompatible, identity, user, cart]);
 
   useEffect(() => {
     function backOrForward() {
+      if (currentSurface() !== surface) return;
       setRoute(readRoute());
       setAppError("");
     }
     window.addEventListener("popstate", backOrForward);
     return () => window.removeEventListener("popstate", backOrForward);
-  }, []);
+  }, [surface]);
 
   const closeChat = useCallback(() => {
     setChat(false);
@@ -139,6 +206,7 @@ function App() {
   }, []);
 
   function go(path) {
+    if (currentSurface() !== "customer") return;
     if (path !== window.location.pathname) window.history.pushState(null, "", path);
     setRoute(readRoute());
     setAppError("");
@@ -155,6 +223,7 @@ function App() {
   }
 
   function setCart(update) {
+    if (currentSurface() !== "customer" || activeUser.current?.id !== user?.id) return;
     setSession((current) => ({ ...current, cart: update(current.cart) }));
   }
 
@@ -187,6 +256,7 @@ function App() {
   }
 
   function runAssistantActions(actions, { showRecommendations = false } = {}) {
+    if (currentSurface() !== "customer" || activeUser.current?.id !== user?.id) return;
     if (!Array.isArray(actions) || !actions.length) return;
     for (const action of actions) {
       if (action.type === "SEARCH") {
@@ -223,21 +293,50 @@ function App() {
   }
 
   function openAuth(mode) {
+    if (incompatible || identity === undefined) return;
     setAuthMessage("");
     setAuthMode(mode);
   }
 
+  function acceptPortal(account) {
+    setAuthMessage("");
+    changeSession(account, true);
+    if (!account && currentSurface() === surface) clearPortal();
+  }
+
+  async function acceptCustomer(account) {
+    if (account?.role !== "customer") {
+      try {
+        await api("auth/logout", "POST");
+        changeSession(null, true);
+      } catch (error) {
+        changeSession(account, true);
+        return wrongShopRole + " " + error.message + " Hãy đóng hộp thoại và thử đăng xuất lại.";
+      }
+      return wrongShopRole;
+    }
+    changeSession(account, true);
+  }
+
   async function logout() {
+    if (logoutBusy) return;
     setLogoutBusy(true);
     try {
       await api("auth/logout", "POST");
+      if (currentSurface() !== surface) return;
       setChat(false);
       setChatMounted(false);
-      notify("Đã đăng xuất.");
-      changeSession(null);
+      setAppError("");
+      setAuthMessage("");
+      changeSession(null, true);
       setCartVersion((value) => value + 1);
-      if (["orders", "account", "admin", "bookstore"].includes(readRoute().page)) go(paths.shop);
+      if (!shopping) clearPortal();
+      else {
+        notify("Đã đăng xuất.");
+        if (["orders", "account"].includes(readRoute().page)) go(paths.shop);
+      }
     } catch (error) {
+      if (!shopping) throw error;
       setAppError(error.message);
     } finally {
       setLogoutBusy(false);
@@ -249,14 +348,14 @@ function App() {
   }
 
   function completed(order, owner) {
-    if (completedOrders.current.has(order.id)) return;
+    if (currentSurface() !== "customer" || completedOrders.current.has(order.id)) return;
     completedOrders.current.add(order.id);
     const ordered = new Map(order.items.map((item) => [item.sku, item.qty]));
     function removeOrdered(items) {
       return items.map((item) => ({ ...item, qty: item.qty - (ordered.get(item.sku) ?? 0) }))
         .filter((item) => item.qty > 0);
     }
-    if (owner === activeUser.current?.id) {
+    if (activeUser.current?.role === "customer" && owner === activeUser.current.id) {
       setPlacedOrder({ owner, order });
       setCart(removeOrdered);
       if (readRoute().page === "cart") openOrder(order.id);
@@ -266,18 +365,13 @@ function App() {
     }
   }
 
-  if (page === "admin") {
+  if (!shopping) {
+    const Portal = surface === "admin" ? Admin : Bookstore;
     return (
       <Suspense fallback={routeFallback}>
-        <Admin catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />
-      </Suspense>
-    );
-  }
-
-  if (page === "bookstore") {
-    return (
-      <Suspense fallback={routeFallback}>
-        <Bookstore catalog={catalog} user={user} onAuthSuccess={changeSession} onLogout={logout} onGoStorefront={() => go(paths.shop)} />
+        {lookupError && <div role="alert" className="alert">Không kiểm tra được phiên đăng nhập. <button onClick={verify}>Thử lại</button></div>}
+        {authMessage && <p role="alert" className="alert">{authMessage}</p>}
+        <Portal key={user?.id ?? "guest"} catalog={catalog} user={user} onAuthSuccess={acceptPortal} onLogout={logout} />
       </Suspense>
     );
   }
@@ -310,10 +404,10 @@ function App() {
             onSelectBook={(bookId) => go(`/truyen/${bookId}`)}
           />
           <div className="header-actions">
-            {user ? <button className="header-link" disabled={logoutBusy} onClick={logout}>Đăng xuất</button> : <>
+            {!incompatible && (user ? <button className="header-link" disabled={logoutBusy} onClick={logout}>Đăng xuất</button> : <>
               <button className="header-link" disabled={user === undefined} onClick={() => openAuth("login")}>Đăng nhập</button>
               <button className="header-register" disabled={user === undefined} onClick={() => openAuth("register")}>Đăng ký</button>
-            </>}
+            </>)}
             <button className="cart" aria-current={page === "cart" ? "page" : undefined} aria-label={`Giỏ hàng ${cartCount}`} onClick={() => go(paths.cart)}>
               <Icon name="bag" size={20} /> <span>Giỏ hàng</span> <b>{cartCount}</b>
             </button>
@@ -321,6 +415,10 @@ function App() {
         </div>
       </header>
       <main id="main-content" tabIndex={-1}>
+        {incompatible && <div className="session-warning" role="alert">
+          <span>Tài khoản này không dùng để mua hàng. Đăng xuất sẽ kết thúc phiên trên các thẻ khác.</span>
+          <button disabled={logoutBusy} onClick={logout}>Đăng xuất</button>
+        </div>}
         {appError && <p role="alert" className="alert">{appError}</p>}
         <div hidden={page !== "shop"}>
           <Storefront
@@ -334,13 +432,13 @@ function App() {
           />
         </div>
         {page === "book" && <BookDetail key={id} id={id} onAdd={add} onBuyNow={(book, variant, qty) => { if (add(book, variant, qty)) go(paths.cart); }} onShop={() => go(paths.shop)} />}
-        {cartMounted && (
+        {cartMounted && !incompatible && (
           <Suspense fallback={page === "cart" ? routeFallback : null}>
             <Cart key={cartVersion} active={page === "cart"} items={cart} books={catalog.data ?? []} setItems={setCart} user={user}
               signIn={() => openAuth("login")} onShop={() => go(paths.shop)} onComplete={completed} />
           </Suspense>
         )}
-        {privatePage && !user && (
+        {privatePage && !user && !incompatible && (
           <section className="panel access-panel empty-state">
             <span className="surface-icon"><Icon name="user" size={24} /></span>
             <h1>{page === "orders" ? "Đơn hàng của tôi" : "Tài khoản"}</h1>
@@ -374,11 +472,11 @@ function App() {
           <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
         </div>
       </footer>
-      <button ref={chatButton} className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined}
+      {!incompatible && <button ref={chatButton} className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined}
         onClick={() => { setChatMounted(true); setChat(!chat); }}>
         <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
-      </button>
-      {chatMounted && user !== undefined && (
+      </button>}
+      {chatMounted && !incompatible && !lookupError && user !== undefined && (
         <Suspense fallback={null}>
           <AssistantChat
             key={user?.id ?? "guest"}
@@ -391,13 +489,8 @@ function App() {
       )}
       {authMode && (
         <Suspense fallback={null}>
-          <AuthDialog key={authMode} mode={authMode} message={authMessage} onClose={() => setAuthMode(null)}
-            onSwitch={setAuthMode} onSuccess={(nextUser) => {
-              changeSession(nextUser);
-              setAuthMode(null);
-              if (nextUser?.role === "admin") go(paths.admin);
-              else if (nextUser?.role === "staff") go(paths.bookstore);
-            }} />
+          <AuthDialog mode={authMode} message={authMessage} onClose={() => setAuthMode(null)}
+            onSwitch={setAuthMode} onSuccess={acceptCustomer} />
         </Suspense>
       )}
     </>

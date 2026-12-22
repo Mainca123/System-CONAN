@@ -1,378 +1,260 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
 import BookCover from "./BookCover";
 import { genres } from "./bookThemes";
 import { parsePreview, serializePreview } from "./bookPreviews";
-import { BookPrice, CoverPicker, PreviewEditor, SaleStatus, StoreCard, compressCover } from "./BookEditor";
-import Icon from "./Icon";
+import { BookPrice, CoverPicker, PreviewEditor, SaleStatus, StoreCard, compressCover, saleStatus } from "./BookEditor";
+import { compareText, Facts, Filter, Filters, matches, MissingRecord, Records } from "./OperationsPanels";
+import { ConfirmDialog, SubpageHeader, usePortalList, usePortalRoute } from "./PortalCommon";
+import { useResource } from "./useResource";
+import VolumeManagement, { addVolume, VolumeFields } from "./VolumeManagement";
+import "./portalOperations.css";
 
-const blank = { title: "", genre: "", author: "", description: "" };
+const blank = { title: "", author: "", genre: "", description: "" };
+const fields = { title: ["Tên bộ truyện", 150], author: ["Tác giả", 100], genre: ["Thể loại", 80], description: ["Mô tả", 4000] };
 
-/**
- * Shared form field renderer for book and AI document forms.
- */
-export function Fields({ value, set, fields }) {
-  const formId = useId();
-  return Object.entries(fields).map(([k, [label, maxLength]]) => (
-    <div className="admin-field" key={k}>
-      <label htmlFor={`${formId}-${k}`}>{label}</label>
-      {["body", "description"].includes(k) ? (
-        <textarea
-          id={`${formId}-${k}`}
-          required
-          maxLength={maxLength}
-          value={value[k] ?? ""}
-          onChange={(e) => set({ ...value, [k]: e.target.value })}
-        />
-      ) : (
-        <input
-          id={`${formId}-${k}`}
-          list={k === "genre" ? `${formId}-genres` : undefined}
-          role={k === "genre" ? "textbox" : undefined}
-          required
-          maxLength={maxLength}
-          value={value[k] ?? ""}
-          onChange={(e) => set({ ...value, [k]: e.target.value })}
-        />
-      )}
-      {k === "genre" && (
-        <datalist id={`${formId}-genres`}>
-          {genres.map((genre) => <option key={genre} value={genre} />)}
-        </datalist>
-      )}
-    </div>
-  ));
+export function Fields({ value, set, fields, genreOptions = genres }) {
+  const prefix = useId();
+  return Object.entries(fields).map(([field, [label, maxLength]]) => {
+    const props = {
+      id: prefix + field, name: field, required: true, maxLength, value: value[field] ?? "",
+      onChange: event => set({ ...value, [field]: event.target.value }),
+    };
+    return <div key={field} className="admin-field">
+      <label htmlFor={props.id}>{label}</label>
+      {["body", "description"].includes(field) ? <textarea {...props} rows={5} />
+        : <input {...props} pattern=".*\S.*" list={field === "genre" ? prefix + "genres" : undefined} />}
+      {field === "genre" && <datalist id={prefix + "genres"}>
+        {genreOptions.map(genre => <option key={genre} value={genre} />)}
+      </datalist>}
+    </div>;
+  });
 }
 
-const openingSku = { volume: "1", edition: "Bìa mềm", price: "", quantity: "1", salePercent: "0" };
-const emptySku = { volume: "", edition: "", price: "", quantity: "", salePercent: "0" };
-
-function skuPayload(sku) {
-  return {
-    volume: Number(sku.volume),
-    edition: sku.edition.trim(),
-    price: Number(sku.price),
-    quantity: Number(sku.quantity),
-    salePercent: Number(sku.salePercent),
-  };
-}
-
-function SkuFields({ value, set, initial = false }) {
-  return (
-    <div className="sku-fields">
-      {[
-        ["volume", initial ? "Tập đầu tiên" : "Tập", 1, 2147483647],
-        ["edition", initial ? "Phiên bản đầu tiên" : "Phiên bản"],
-        ["price", initial ? "Giá bán mở bán (đ)" : "Giá bán", 1, 100000000],
-        ["quantity", initial ? "Tồn kho ban đầu" : "Tồn đầu", 0, 2147483647],
-        ["salePercent", "Giảm giá (%)", 0, 90],
-      ].map(([key, label, min, max]) => (
-        <label key={key}>
-          {label}
-          <input
-            name={key}
-            type={min == null ? "text" : "number"}
-            min={min}
-            max={max}
-            maxLength={key === "edition" ? 80 : undefined}
-            pattern={key === "edition" ? ".*\\S.*" : undefined}
-            required={!initial || (key !== "price" && value.price > 0)}
-            placeholder={key === "price" ? "Ví dụ 50000" : undefined}
-            value={value[key]}
-            onChange={(e) => set({ ...value, [key]: e.target.value })}
-          />
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function BookIndex({ books, catalog, bookLoading, selectBook }) {
-  const [query, setQuery] = useState("");
-  const filtered = books.filter((item) =>
-    [item.title, item.author, item.genre].some((text) =>
-      text?.toLocaleLowerCase("vi").includes(query.trim().toLocaleLowerCase("vi"))));
-  return (
-    <section className="panel admin-book-index" aria-labelledby="admin-index-title">
-      <div className="heading">
-        <h2 id="admin-index-title">Bộ truyện hiện có</h2>
-        {!!books.length && <span className="result-count">{filtered.length} bộ truyện</span>}
-      </div>
-      <input type="search" placeholder="Tìm nhanh bộ truyện…" aria-label="Tìm nhanh bộ truyện"
-        value={query} onChange={(e) => setQuery(e.target.value)} />
-      {catalog?.loading && !books.length && <p className="loading-state" role="status">Đang tải danh mục…</p>}
-      {!catalog?.loading && !catalog?.error && !filtered.length && (
-        <p>{books.length ? "Không tìm thấy bộ truyện." : "Danh mục đang trống."}</p>
-      )}
-      <ul>
-        {filtered.map((item) => (
-          <li key={item.id}>
-            <button type="button" className="admin-book-row" disabled={bookLoading}
-              onClick={() => selectBook(String(item.id))}>
-              <BookCover book={item} size="mini" />
-              <span>
-                <strong>{item.title}</strong>
-                <small>{item.author} · {item.genre}</small>
-                <small><BookPrice item={item} /> · Còn {item.available ?? 0} cuốn</small>
-              </span>
-              <SaleStatus item={item} />
-              <Icon name="chevron" size={17} />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-export default function BookManager({ catalog, allowArchive = true }) {
-  const [book, setBook] = useState(blank);
-  const [preview, setPreview] = useState({ pages: [] });
-  const [opening, setOpening] = useState(true);
-  const [sku, setSku] = useState(openingSku);
-  const [coverFailed, setCoverFailed] = useState(false);
-  const [selectedBook, setSelectedBook] = useState("");
-  const [bookLoading, setBookLoading] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const bookRequest = useRef(0);
-  const selectId = useId();
-  const books = catalog?.data ?? [];
-  const previewJson = serializePreview(preview);
-  const previewCount = (preview?.pages ?? []).filter((p) => Boolean(p?.imageUrl)).length;
-  const coverUrl = book.coverUrl?.trim() || null;
-
-  function loadBook(next) {
-    setBook(next);
-    setPreview(parsePreview(next.previewJson));
-    if (next.coverUrl !== coverUrl) setCoverFailed(false);
-    setOpening(true);
-    setSku(next.id ? emptySku : openingSku);
-    setSelectedBook(next.id ? String(next.id) : "");
+function BookList({ catalog, options }) {
+  const { go } = usePortalRoute();
+  const list = usePortalList("books", { pageSize: 10 });
+  const rows = (catalog.data || []).filter(book => matches(list.query, book.title, book.author, book.genre, book.id)
+    && (!list.filters.genre || list.filters.genre === book.genre)
+    && (!list.filters.availability || list.filters.availability === saleStatus(book)))
+    .sort((a, b) => compareText(a.title, b.title) || a.id - b.id);
+  function open(view, id) {
+    list.rememberRow(id);
+    go({ view, id });
   }
+  return <>
+    <SubpageHeader title="Bộ truyện và kho" primary={{ label: "Thêm bộ truyện", icon: "plus", onClick: () => go({ view: "create" }) }} />
+    <Filters list={list} resource={catalog} search="Tìm theo tên truyện, tác giả, thể loại hoặc mã">
+      <Filter list={list} field="genre" label="Thể loại" options={options} />
+      <Filter list={list} field="availability" label="Tình trạng" options={["Đang bán", "Hết hàng", "Chưa có phiên bản"]} />
+    </Filters>
+    <Records list={list} resource={catalog} rows={rows} title="Bộ truyện"
+      columns={["Bộ truyện", "Giá từ", "Có thể bán", "Tình trạng", "Thao tác"]}
+      cells={book => [
+        <div className="ops-book"><BookCover book={book} size="mini" />
+          <div><strong>{book.title}</strong><small>{book.author} · {book.genre}</small></div>
+        </div>,
+        <BookPrice item={book} />, book.available ?? 0, <SaleStatus item={book} />,
+        <div className="ops-actions">
+          <button type="button" onClick={() => open("detail", book.id)}>Xem chi tiết</button>
+          <button type="button" onClick={() => open("edit", book.id)}>Chỉnh sửa</button>
+          <button type="button" onClick={() => open("volumes", book.id)}>Tập và tồn kho</button>
+        </div>,
+      ]} />
+  </>;
+}
+
+function BookDetail({ book, finish, allowArchive }) {
+  const { go, back } = usePortalRoute();
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const variants = book.variants || [];
+  const count = parsePreview(book.previewJson).pages.filter(p => p.imageUrl).length;
+  const volumes = () => go({ view: "volumes", id: book.id });
+  async function archive() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api("catalog/" + book.id, "DELETE");
+      finish({ view: "list" }, "Đã ẩn bộ truyện khỏi danh mục.");
+    } catch (failure) {
+      setError(failure.message);
+      setConfirm(false);
+      setBusy(false);
+    }
+  }
+  return <>
+    <SubpageHeader title={book.title} onBack={() => back()}
+      primary={{ label: "Chỉnh sửa", icon: "edit", onClick: () => go({ view: "edit", id: book.id }) }}
+      secondary={<>
+        <button type="button" onClick={volumes}>Tập và tồn kho</button>
+        {allowArchive && <button type="button" className="danger" onClick={() => setConfirm(true)}>Ẩn bộ truyện</button>}
+      </>} />
+    {error && <p role="alert" className="alert">{error}</p>}
+    <div className="ops-split">
+      <section className="panel">
+        <h2>Thông tin bộ truyện</h2>
+        <Facts entries={[["Mã bộ truyện", book.id], ["Tác giả", book.author], ["Thể loại", book.genre]]} />
+        <h3>Mô tả</h3><p className="ops-text">{book.description}</p>
+      </section>
+      <StoreCard book={book} previewCount={count} />
+    </div>
+    <section className="panel">
+      <h2>Tập và phiên bản ({variants.length})</h2>
+      {!variants.length && <p>Chưa có phiên bản</p>}
+      {variants.slice(0, 4).map(v => <div key={v.id} className="ops-summary">
+        <strong>Tập {v.volume} · {v.edition}</strong><BookPrice item={v} /><span>Có thể bán {v.available} cuốn</span>
+      </div>)}
+      <button type="button" onClick={volumes}>Quản lý tập và tồn kho</button>
+    </section>
+    <ConfirmDialog open={confirm} busy={busy} danger title="Ẩn bộ truyện khỏi danh mục?"
+      message={`“${book.title}” sẽ không còn hiển thị trong danh mục. Bạn không thể khôi phục tại đây.`}
+      confirmLabel="Ẩn bộ truyện" onCancel={() => setConfirm(false)} onConfirm={archive} />
+  </>;
+}
+
+function BookForm({ initial = blank, options, finish }) {
+  const { setDirty, back } = usePortalRoute();
+  const [book, setBook] = useState(initial);
+  const [originalPreview] = useState(() => parsePreview(initial.previewJson));
+  const [preview, setPreview] = useState(originalPreview);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [changedPages, setChangedPages] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [volume, setVolume] = useState({ volume: "1", edition: "Bìa mềm", price: "", quantity: "1", salePercent: "0" });
+  const [uploading, setUploading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const editing = !!initial.id;
+  const coverUrl = book.coverUrl?.trim() || null;
+  const count = preview.pages.filter(p => p.imageUrl).length;
+  const previewCover = coverUrl === initial.coverUrl || /^(https:\/\/|data:image\/)/i.test(coverUrl) ? coverUrl : null;
+  const malformed = initial.previewJson && !originalPreview.chapter && !originalPreview.quote && !originalPreview.pages.length;
 
   function changeCover(value) {
-    if (value.trim() !== coverUrl) setCoverFailed(false);
-    setBook((current) => ({ ...current, coverUrl: value }));
+    setFailed(false);
+    setBook(current => ({ ...current, coverUrl: value }));
+    setDirty(true);
   }
 
-  async function run(fn, reload) {
-    setBusy(true);
-    setMsg("");
+  async function upload(file) {
+    setUploading(true);
     setError("");
     try {
-      const message = await fn();
-      reload?.();
-      setMsg(message);
-    } catch (e) {
-      setError(e.message);
+      const result = await compressCover(file);
+      if (mounted.current) changeCover(result);
+    } catch (failure) {
+      setError(failure.message);
     } finally {
+      setUploading(false);
+    }
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (busy || uploading) return;
+    const metadata = Object.fromEntries(Object.keys(fields).map(key => [key, book[key].trim()]));
+    if (Object.values(metadata).some(value => !value)) return setError("Vui lòng điền đầy đủ thông tin bộ truyện.");
+    const previewJson = changedPages ? serializePreview(preview) : initial.previewJson ?? null;
+    if (previewJson?.length > 1000000) return setError("Dữ liệu đọc thử quá lớn. Vui lòng giảm dung lượng ảnh.");
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api(editing ? "catalog/" + book.id : "catalog", editing ? "PUT" : "POST",
+        { ...metadata, coverUrl, previewJson });
+      if (!mounted.current || !opening) {
+        finish({ view: "detail", id: saved.id }, editing ? "Đã cập nhật bộ truyện." : "Đã tạo bộ truyện.");
+        return;
+      }
+      try {
+        await addVolume(saved.id, volume);
+      } catch (failure) {
+        finish({ view: "add-volume", id: saved.id }, "", {
+          value: volume, error: "Đã tạo bộ truyện. Chưa thêm được phiên bản đầu tiên. " + failure.message,
+        });
+        return;
+      }
+      finish({ view: "volumes", id: saved.id }, "Đã tạo bộ truyện và phiên bản đầu tiên.");
+    } catch (failure) {
+      setError(failure.message);
       setBusy(false);
     }
   }
 
-  async function selectBook(id) {
-    const request = ++bookRequest.current;
-    loadBook(blank);
-    setSelectedBook(id);
-    setMsg("");
-    setError("");
-    setBookLoading(Boolean(id));
-    if (!id) return;
-    try {
-      const selected = await api("catalog/" + encodeURIComponent(id));
-      if (request === bookRequest.current) loadBook(selected);
-    } catch (e) {
-      if (request === bookRequest.current) setError(e.message);
-    } finally {
-      if (request === bookRequest.current) setBookLoading(false);
-    }
+  return <>
+    <SubpageHeader title={editing ? "Chỉnh sửa bộ truyện" : "Thêm bộ truyện"} onBack={() => !busy && back()}
+      backLabel={editing ? "Quay lại chi tiết" : "Quay lại danh sách"} />
+    <div className="ops-split">
+      <form className="panel" onSubmit={save} onChange={() => setDirty(true)}>
+        <fieldset disabled={busy || uploading}>
+          <h2>Thông tin bộ truyện</h2>
+          <div className="book-fields"><Fields value={book} set={setBook} fields={fields} genreOptions={options} /></div>
+          <CoverPicker value={book.coverUrl} original={initial.coverUrl} failed={failed} onChange={changeCover} onUpload={upload} />
+          {malformed && <p className="notice">Không đọc được mẫu cũ. Tải trang mới sẽ thay thế dữ liệu đọc thử hiện có.</p>}
+          <PreviewEditor value={preview} onChange={next => {
+            if (!mounted.current) return;
+            setPreview(next);
+            setChangedPages(true);
+            setDirty(true);
+          }} onError={setError} uploading={uploading} setUploading={setUploading} />
+          {!editing && <div className="opening-sku">
+            <label><input type="checkbox" checked={opening} onChange={e => setOpening(e.target.checked)} />Thêm phiên bản đầu tiên</label>
+            {opening && <VolumeFields value={volume} set={setVolume} />}
+          </div>}
+        </fieldset>
+        {error && <p role="alert" className="alert">{error}</p>}
+        {uploading && <p role="status">Đang xử lý ảnh…</p>}
+        <button className="primary" type="submit" disabled={busy || uploading}>
+          {busy ? "Đang lưu…" : editing ? "Lưu thay đổi" : "Tạo bộ truyện"}
+        </button>
+      </form>
+      <StoreCard book={{ ...book, coverUrl: previewCover }} initial={opening ? volume : null}
+        previewCount={count} onImageError={() => setFailed(true)} />
+    </div>
+  </>;
+}
+
+export default function BookManager({ catalog, allowArchive = true }) {
+  const { view, id, variant, userId, surface, go, setDirty } = usePortalRoute();
+  const nested = view !== "list" && view !== "create";
+  const current = [view, id, variant].join(":");
+  const resource = useResource(nested ? "catalog/" + encodeURIComponent(id) : null, 0, [surface, userId, current].join(":"));
+  const [result, setResult] = useState(null);
+  const reloadCatalog = catalog.reload;
+  useEffect(() => {
+    if (surface === "admin") reloadCatalog();
+  }, [surface, reloadCatalog]);
+  const active = useRef(null);
+  useEffect(() => {
+    active.current = current;
+    setResult(value => value?.route === current ? value : null);
+    return () => { active.current = null; };
+  }, [current]);
+  function finish(target, message, draft) {
+    catalog.reload();
+    if (active.current !== current) return;
+    setResult({ route: [target.view, target.id, ""].join(":"), message, draft });
+    setDirty(false);
+    go(target, { force: true, replace: true });
   }
-
-  function saveBook(event) {
-    event.preventDefault();
-    if (bookLoading || (selectedBook && !book.id)) return;
-    const { title, author, genre, description } = book;
-    run(async () => {
-      const saved = await api(book.id ? "catalog/" + book.id : "catalog", book.id ? "PUT" : "POST", {
-        title, author, genre, description, coverUrl, previewJson,
-      });
-      loadBook(saved);
-      if (book.id) return "Đã cập nhật bộ truyện.";
-      if (!opening || !(sku.price > 0)) return "Đã tạo bộ truyện mới.";
-      try {
-        loadBook(await api(`catalog/${saved.id}/variants`, "POST", skuPayload(sku)));
-        return "Đã tạo bộ truyện và phiên bản đầu tiên.";
-      } catch (e) {
-        setSku(sku);
-        catalog?.reload();
-        throw new Error(`Đã lưu bộ truyện nhưng chưa thêm được SKU. ${e.message} Kiểm tra và thử lại ở mục Thêm phiên bản.`);
-      }
-    }, catalog?.reload);
-  }
-
-  function addSku(event) {
-    event.preventDefault();
-    run(async () => {
-      const updated = await api(`catalog/${book.id}/variants`, "POST", skuPayload(sku));
-      // Inventory changes must not discard unsaved edits to the book.
-      setBook((current) => ({ ...current, variants: updated.variants }));
-      setSku(emptySku);
-      return `Đã thêm phiên bản Tập ${sku.volume} · ${sku.edition}.`;
-    }, catalog?.reload);
-  }
-
-  function updateStock(event, variant) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    run(async () => {
-      await api("catalog/stock/" + variant.id, "POST", {
-        delta: Number(data.get("delta")),
-        price: Number(data.get("price")),
-        salePercent: Number(data.get("salePercent")),
-      });
-      form.elements.delta.value = "0";
-      catalog?.reload();
-      // Read back authoritative promotional prices and held stock after the write.
-      try {
-        const updated = await api("catalog/" + book.id);
-        setBook((current) => ({ ...current, variants: updated.variants }));
-      } catch (e) {
-        throw new Error(`Đã cập nhật kho. Hãy tải lại bộ truyện để xem số liệu mới. ${e.message}`);
-      }
-      return `Đã cập nhật kho Tập ${variant.volume} · ${variant.edition}.`;
-    });
-  }
-
-  return (
-    <>
-      {msg && <p role="status" className="success-note"><Icon name="check" size={18} /> {msg}</p>}
-      {error && <p className="alert" role="alert">{error}</p>}
-      {catalog?.error && (
-        <p role="alert" className="alert">
-          {catalog.error.message}{" "}
-          <button type="button" onClick={catalog.reload}>Tải lại danh mục</button>
-        </p>
-      )}
-      <fieldset disabled={busy}>
-        <div className="admin-catalogue">
-          <form className="panel admin-book-form" onSubmit={saveBook}>
-            <h2>Danh mục truyện</h2>
-            <label htmlFor={selectId}>Bộ truyện</label>
-            <select id={selectId} value={selectedBook} onChange={(e) => selectBook(e.target.value)}>
-              <option value="">
-                {catalog?.loading && !books.length ? "Đang tải danh mục…" : "Tạo bộ mới"}
-              </option>
-              {book.id && !books.some((item) => item.id === book.id) && (
-                <option value={book.id}>{book.title}</option>
-              )}
-              {books.map((b) => <option key={b.id} value={b.id}>{b.title}</option>)}
-            </select>
-            {bookLoading && <p role="status">Đang tải bộ truyện…</p>}
-            {selectedBook && !book.id && !bookLoading && (
-              <button type="button" onClick={() => selectBook(selectedBook)}>Tải lại bộ truyện</button>
-            )}
-            <fieldset disabled={bookLoading || Boolean(selectedBook && !book.id)}>
-              <StoreCard
-                book={{ ...book, coverUrl: /^(https:\/\/|data:image\/)/i.test(coverUrl) ? coverUrl : null }}
-                initial={opening ? sku : null}
-                customPreview={Boolean(previewJson)}
-                previewCount={previewCount}
-                failed={coverFailed}
-                onImageError={() => setCoverFailed(true)}
-              />
-              <div className="book-fields">
-                <Fields
-                  value={book}
-                  set={setBook}
-                  fields={{
-                    title: ["Tên bộ", 150],
-                    author: ["Tác giả", 100],
-                    genre: ["Thể loại", 80],
-                    description: ["Mô tả", 4000],
-                  }}
-                />
-              </div>
-              <CoverPicker value={book.coverUrl} onChange={changeCover} failed={coverFailed}
-                onUpload={(file) => run(async () => {
-                  changeCover(await compressCover(file));
-                  return "Đã xử lý ảnh bìa. Lưu bộ truyện để áp dụng.";
-                })} />
-              {!book.id && (
-                <div className="opening-sku">
-                  <label>
-                    <input type="checkbox" checked={opening} onChange={(e) => setOpening(e.target.checked)} />
-                    Mở bán ngay (tạo phiên bản SKU đầu tiên)
-                  </label>
-                  {opening && <>
-                    <small>Để trống giá nếu bạn muốn tạo bộ truyện trước và thêm SKU sau.</small>
-                    <SkuFields initial value={sku} set={setSku} />
-                  </>}
-                </div>
-              )}
-              <PreviewEditor key={book.id || "new"} value={preview} onChange={setPreview} onError={setError} />
-              <div className="actions">
-                <button className="primary">Lưu bộ truyện</button>
-                {book.id && <button type="button" onClick={() => selectBook("")}>Tạo bộ mới</button>}
-                {book.id && allowArchive && (
-                  <button type="button" onClick={() => {
-                    if (confirm("Ẩn bộ truyện khỏi cửa hàng?")) {
-                      run(async () => {
-                        await api("catalog/" + book.id, "DELETE");
-                        loadBook(blank);
-                        return "Đã ẩn bộ truyện khỏi cửa hàng.";
-                      }, catalog?.reload);
-                    }
-                  }}>Ẩn bộ</button>
-                )}
-              </div>
-            </fieldset>
-          </form>
-
-          {!book.id ? (
-            <BookIndex books={books} catalog={catalog} bookLoading={bookLoading} selectBook={selectBook} />
-          ) : (
-            <section className="panel admin-stock">
-              <div className="heading">
-                <h2>Kho theo SKU</h2>
-                <a href={`/truyen/${book.id}`} target="_blank" rel="noopener noreferrer">
-                  Xem trên cửa hàng <Icon name="arrow" size={15} />
-                </a>
-              </div>
-              {!book.variants?.length && <p>Chưa có SKU</p>}
-              {(book.variants ?? []).map((v) => (
-                <form className="stock" key={`${v.id}-${v.listPrice}-${v.price}-${v.salePercent}-${v.on_hand}`}
-                  onSubmit={(event) => updateStock(event, v)}>
-                  <strong>Tập {v.volume} · {v.edition}</strong>
-                  <BookPrice item={v} />
-                  <p>Tổng tồn {v.on_hand} · Đang giữ {v.held} · Có thể bán {v.available}</p>
-                  <label>
-                    Điều chỉnh (+/-)
-                    <input type="number" name="delta" defaultValue="0" min="-2147483648" max="2147483647"
-                      required placeholder="+ nhập / − giảm" aria-label="Lượng điều chỉnh" />
-                  </label>
-                  <label>
-                    Giá bán (đ)
-                    <input name="price" type="number" min="1" max="100000000" defaultValue={v.listPrice ?? v.price} required />
-                  </label>
-                  <label>
-                    Giảm giá (%)
-                    <input name="salePercent" type="number" min="0" max="90" defaultValue={v.salePercent ?? 0} required />
-                  </label>
-                  <button>Cập nhật kho</button>
-                </form>
-              ))}
-              <form onSubmit={addSku}>
-                <h3>Thêm phiên bản</h3>
-                <SkuFields value={sku} set={setSku} />
-                <button>Thêm SKU</button>
-              </form>
-            </section>
-          )}
-        </div>
-      </fieldset>
-    </>
-  );
+  const book = resource.data;
+  const options = [...new Set([...genres, ...(catalog.data || []).map(b => b.genre).filter(Boolean)])].sort(compareText);
+  const notice = result?.route === current ? result : null;
+  let screen;
+  if (view === "list") screen = <BookList catalog={catalog} options={options} />;
+  else if (view === "create") screen = <BookForm key="create" options={options} finish={finish} />;
+  else if (!book || String(book.id) !== id) screen = <MissingRecord title="Thông tin bộ truyện" resource={resource} onBack={() => go({ view: "list" })} />;
+  else if (view === "edit") screen = <BookForm key={id} initial={book} options={options} finish={finish} />;
+  else if (view === "detail") screen = <BookDetail key={id} book={book} allowArchive={allowArchive} finish={finish} />;
+  else screen = <VolumeManagement book={book} resource={resource} finish={finish} draft={notice?.draft} />;
+  return <section className="ops">
+    {notice?.message && <p role="status" className="success-note">{notice.message}</p>}
+    {screen}
+  </section>;
 }

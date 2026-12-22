@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const reader = { id: "qr-reader", displayName: "Bạn đọc", role: "reader" };
+const reader = { id: "qr-reader", displayName: "Bạn đọc", role: "customer" };
 const variant = { id: 15, volume: 1, edition: "Thường", price: 25000, available: 8 };
 const book = { id: 3, title: "Conan", variants: [variant] };
 const orderId = "1234abcd-0000-4000-8000-000000000001";

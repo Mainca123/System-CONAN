@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { StatusBadge } from "./PortalCommon";
 import { money } from "./api";
 import BookCover from "./BookCover";
 
@@ -23,7 +24,8 @@ async function compressImage(file, { maxW, maxH, maxChars, quality }) {
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       let url = canvas.toDataURL("image/webp", quality);
       if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
-      if (url.length <= maxChars || (canvas.width <= 64 && canvas.height <= 64)) return url;
+      if (url.length <= maxChars) return url;
+      if (canvas.width <= 64 && canvas.height <= 64) throw new Error("Ảnh quá lớn. Vui lòng chọn tệp khác.");
       scale *= 0.85;
     }
   } finally {
@@ -39,15 +41,17 @@ export function compressPreviewPage(file) {
   return compressImage(file, { maxW: 640, maxH: 920, maxChars: 120000, quality: 0.78 });
 }
 
-export function CoverPicker({ value, onChange, onUpload, failed }) {
+export function CoverPicker({ value, onChange, onUpload, failed, original }) {
   const input = useRef(null);
   const uploaded = value?.startsWith("data:image/");
+  const legacy = value && value === original && !uploaded && !/^https:\/\//i.test(value);
   return (
     <div className="cover-picker">
+      {legacy && <p className="notice">Đang giữ đường dẫn bìa cũ. Dùng liên kết HTTPS hoặc tải ảnh từ máy để thay thế.</p>}
       <label>
         Ảnh bìa (URL HTTPS)
-        <input type="url" pattern="https://.+" placeholder={uploaded ? "Đã tải ảnh từ máy" : "https://…"}
-          title="Nhập liên kết ảnh bắt đầu bằng https://" value={uploaded ? "" : value || ""}
+        <input type="url" maxLength={200000} pattern="[Hh][Tt][Tt][Pp][Ss]://.+" placeholder={uploaded ? "Đã tải ảnh từ máy" : "https://…"}
+          title="Nhập liên kết ảnh bắt đầu bằng https://" value={uploaded || legacy ? "" : value || ""}
           onChange={(event) => onChange(event.target.value)} />
       </label>
       <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp"
@@ -65,55 +69,42 @@ export function CoverPicker({ value, onChange, onUpload, failed }) {
   );
 }
 
-export function PreviewEditor({ value, onChange, onError }) {
+export function PreviewEditor({ value, onChange, onError, uploading, setUploading }) {
   const multiInput = useRef(null);
   const slotInputs = useRef([]);
-  const [uploading, setUploading] = useState(false);
-  const pages = Array.from({ length: 5 }, (_, i) => value?.pages?.[i] || {});
-  const uploadedCount = pages.filter((p) => Boolean(p?.imageUrl)).length;
+  const [previous, setPrevious] = useState(null);
+  const pages = Array.from({ length: 5 }, (_, i) => value.pages[i] || {});
+  const uploadedCount = pages.filter((p) => p.imageUrl).length;
 
-  async function uploadSlot(index, file) {
-    setUploading(true);
-    onError?.("");
-    try {
-      const url = await compressPreviewPage(file);
-      const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
-      next[index] = { imageUrl: url };
-      onChange({ pages: next });
-    } catch (err) {
-      onError?.(err.message);
-    } finally {
-      setUploading(false);
-    }
+  function commit(next) {
+    setPrevious(value);
+    onChange({ ...value, pages: next });
   }
 
-  async function uploadMultiple(fileList) {
-    const files = Array.from(fileList || []).slice(0, 5);
-    if (!files.length) return;
+  async function upload(files, slot) {
+    const targets = slot == null ? pages.flatMap((p, i) => p.imageUrl ? [] : [i]) : [slot];
+    if (files.length > targets.length) {
+      onError("Chỉ còn " + targets.length + " trang trống. Chọn ít ảnh hơn hoặc đổi từng trang.");
+      return;
+    }
     setUploading(true);
-    onError?.("");
+    onError("");
     try {
-      const emptyIndices = pages.map((p, i) => (p.imageUrl ? -1 : i)).filter((i) => i >= 0);
-      const targets = files.length <= emptyIndices.length
-        ? emptyIndices.slice(0, files.length)
-        : files.map((_, i) => i);
-      const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
-      for (let i = 0; i < files.length; i += 1) {
-        const url = await compressPreviewPage(files[i]);
-        next[targets[i]] = { imageUrl: url };
+      const next = [...pages];
+      for (const [i, file] of files.entries()) {
+        const index = targets[i];
+        next[index] = { ...pages[index], imageUrl: await compressPreviewPage(file) };
       }
-      onChange({ pages: next });
+      commit(next);
     } catch (err) {
-      onError?.(err.message);
+      onError(err.message);
     } finally {
       setUploading(false);
     }
   }
 
   function clearSlot(index) {
-    const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
-    next[index] = {};
-    onChange({ pages: next });
+    commit(pages.map((p, i) => index == null || i === index ? { ...p, imageUrl: undefined } : p));
   }
 
   return (
@@ -133,15 +124,21 @@ export function PreviewEditor({ value, onChange, onError }) {
         onChange={(event) => {
           const files = Array.from(event.target.files || []);
           event.target.value = "";
-          if (files.length) uploadMultiple(files);
+          if (files.length) upload(files);
         }}
       />
       <div className="preview-upload-bar">
         <button type="button" disabled={uploading} onClick={() => multiInput.current?.click()}>
           {uploading ? "Đang nén ảnh…" : "Tải nhiều ảnh (tối đa 5)"}
         </button>
+        {previous && (
+          <button type="button" disabled={uploading} onClick={() => {
+            onChange(previous);
+            setPrevious(null);
+          }}>Hoàn tác</button>
+        )}
         {uploadedCount > 0 && (
-          <button type="button" disabled={uploading} onClick={() => onChange({ pages: [] })}>
+          <button type="button" disabled={uploading} onClick={() => clearSlot()}>
             Xóa tất cả
           </button>
         )}
@@ -158,7 +155,7 @@ export function PreviewEditor({ value, onChange, onError }) {
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
-                if (file) uploadSlot(i, file);
+                if (file) upload([file], i);
               }}
             />
             {page.imageUrl ? (
@@ -205,21 +202,27 @@ export function PreviewEditor({ value, onChange, onError }) {
 }
 
 export function BookPrice({ item }) {
-  if (item?.price == null) return <strong>Chưa mở bán</strong>;
+  if (item?.price == null) return <span>—</span>;
+  const discount = item.savingsPercent || item.salePercent || Math.round(100 * (1 - item.price / item.listPrice));
   return (
     <span className="price-group">
       <strong>{money(item.price)}</strong>
       {item.listPrice > item.price && <>
         <del className="price-original">{money(item.listPrice)}</del>
-        {!!item.salePercent && <span className="promo-badge">-{item.salePercent}%</span>}
+        {!!discount && <span className="promo-badge">-{discount}%</span>}
       </>}
     </span>
   );
 }
 
+export function saleStatus(item) {
+  return item?.price == null ? "Chưa có phiên bản" : item.available > 0 ? "Đang bán" : "Hết hàng";
+}
+
 export function SaleStatus({ item }) {
-  const status = item?.price == null ? "Chưa có SKU" : item.available > 0 ? "Đang bán" : "Hết hàng";
-  return <span className="sale-status" data-status={status}>{status}</span>;
+  return <StatusBadge tone={item?.price == null ? "neutral" : item.available > 0 ? "success" : "danger"}>
+    {saleStatus(item)}
+  </StatusBadge>;
 }
 
 function saleSummary(book, initial) {
@@ -238,23 +241,11 @@ function saleSummary(book, initial) {
   return { ...cheapest, available: variants.reduce((sum, v) => sum + v.available, 0) };
 }
 
-export function StoreCard({ book, initial, customPreview, previewCount = 0, failed, onImageError }) {
+export function StoreCard({ book, initial, previewCount = 0, onImageError }) {
   const item = saleSummary(book, initial);
-  const basic = [book.title, book.author, book.genre, book.description].every((v) => v?.trim());
-  const checks = [
-    ["Thông tin cơ bản", basic],
-    ["Ảnh bìa", book.coverUrl && !failed],
-    ["Phiên bản & Giá bán", item?.price > 0],
-    ["Đọc thử 5 trang", basic || customPreview],
-  ];
   return (
-    <section className="store-preview" aria-label="Xem trước trên cửa hàng">
-      <h3>Trạng thái hiển thị trên web</h3>
-      <ul className="book-checks">
-        {checks.map(([name, ready]) => (
-          <li key={name} className={ready ? "complete" : ""}>{ready ? "✓" : "○"} {name}</li>
-        ))}
-      </ul>
+    <section className="store-preview" aria-label="Xem trước thẻ sách">
+      <h2>Xem trước thẻ sách</h2>
       <div className="store-card">
         <BookCover size="preview" book={{ ...book, title: book.title || "Bộ truyện mới" }} onImageError={onImageError} />
         <div className="tile-content">
@@ -266,7 +257,7 @@ export function StoreCard({ book, initial, customPreview, previewCount = 0, fail
         </div>
       </div>
       <small>
-        Đọc thử 5 trang · {previewCount > 0 ? `Đã tải ${previewCount}/5 ảnh` : customPreview ? "Tùy chỉnh" : "Tự động"}
+        Đã tải {previewCount}/5 ảnh · {5 - previewCount} trang dùng minh họa tự động
       </small>
     </section>
   );

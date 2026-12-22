@@ -1,11 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
+import { labelFor } from "./portalLabels";
 import Icon from "./Icon";
 
 export const portalRoleLabels = {
-  admin: "Quản trị",
-  staff: "Nhà sách",
-  customer: "Khách hàng",
+  admin: labelFor("role", "admin"),
+  staff: labelFor("role", "staff"),
+  customer: labelFor("role", "customer"),
 };
 
 export function ListState({ resource, children }) {
@@ -43,17 +44,11 @@ function PortalBrand({ theme, title, subtitle, login = false }) {
   );
 }
 
-function followStorefrontLink(event, onGoStorefront) {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  onGoStorefront();
-}
-
 function accessDenied(user) {
   return `Tài khoản hiện tại (${user.email}) không có quyền truy cập khu vực này.`;
 }
 
-function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onAuthSuccess, onLogout, onGoStorefront }) {
+function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onAuthSuccess, onLogout }) {
   const passwordId = useId();
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [rejectedUser, setRejectedUser] = useState(null);
@@ -78,7 +73,7 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
       } else {
         // Login has already issued a session cookie for this account.
         setRejectedUser(account);
-        await api("auth/logout", "POST");
+        await onLogout();
         setRejectedUser(null);
         setError(accessDenied(account));
       }
@@ -110,10 +105,10 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
         {error && <p className="alert portal-login-alert" role="alert">{error}</p>}
         {deniedUser ? (
           <div className="portal-login-actions actions">
+            <p>Đăng xuất sẽ kết thúc phiên trên các thẻ khác.</p>
             <button type="button" className="primary" onClick={signOut} disabled={busy}>
-              Đăng xuất để đổi tài khoản
+              Đăng xuất
             </button>
-            <button type="button" onClick={onGoStorefront} disabled={busy}>Về trang cửa hàng</button>
           </div>
         ) : (
           <>
@@ -121,7 +116,7 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
               <form className="portal-login-form" onSubmit={signIn}>
                 <label>
                   Email
-                  <input name="email" type="email" autoComplete="username" maxLength={254} required />
+                  <input autoFocus name="email" type="email" autoComplete="username" maxLength={254} required />
                 </label>
                 <div className="portal-login-field">
                   <label htmlFor={passwordId}>Mật khẩu</label>
@@ -146,25 +141,11 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
                   </span>
                 </div>
                 <button type="submit" className="portal-login-submit primary">
-                  {busy ? "Đang đăng nhập…" : "Đăng nhập hệ thống"}
+                  {busy ? "Đang đăng nhập…" : "Đăng nhập"}
                   <Icon name="arrow" size={18} />
                 </button>
               </form>
             </fieldset>
-            <a
-              className="portal-login-back"
-              href="/"
-              aria-disabled={busy || undefined}
-              onClick={(event) => {
-                if (busy) {
-                  event.preventDefault();
-                } else {
-                  followStorefrontLink(event, onGoStorefront);
-                }
-              }}
-            >
-              <Icon name="back" size={17} /> Về trang cửa hàng
-            </a>
           </>
         )}
       </section>
@@ -173,110 +154,198 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
 }
 
 function PortalWorkspace({
-  theme, brandTitle, brandSubtitle, user, onLogout, onGoStorefront,
-  navItems, activeTab, onTabChange, children,
+  theme, brandTitle, brandSubtitle, user, onLogout,
+  navItems, activeTab, onTabChange, navigationBusy, children,
 }) {
+  const root = theme === "admin" ? "/quan-tri" : "/nha-sach";
+  const [unknownPath, setUnknownPath] = useState(() => window.location.pathname.replace(/\/+$/, "") !== root);
+  function selectTab(id) {
+    if (unknownPath) {
+      window.history.replaceState(null, "", root);
+      setUnknownPath(false);
+    }
+    onTabChange(id);
+  }
   const [menuOpen, setMenuOpen] = useState(false);
   const sidebarId = useId();
   const sidebar = useRef(null);
   const menuButton = useRef(null);
   const main = useRef(null);
   const current = navItems.find((item) => item.id === activeTab);
-  const roleLabel = portalRoleLabels[user.role] ?? user.role;
-
-  function closeMenu() {
-    setMenuOpen(false);
-    menuButton.current?.focus();
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const groups = new Map();
+  for (const item of navItems) {
+    const { group } = item;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(item);
   }
 
   useEffect(() => {
-    if (!menuOpen) return;
-    sidebar.current?.querySelector('[aria-current="page"]')?.focus();
-    function onKeyDown(event) {
-      if (event.key === "Escape") closeMenu();
+    let opener;
+    function rememberFocus(event) {
+      if (!event.target.closest(".portal-modal")) opener = event.target;
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [menuOpen]);
+    function trapFocus(event) {
+      if (event.key !== "Tab") return;
+      const modal = document.querySelector(".portal-modal");
+      if (!modal) return;
+      const controls = modal.querySelectorAll("button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]");
+      if (!controls.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = controls[0], last = controls[controls.length - 1];
+      if (!modal.contains(event.target) || event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+    const observer = new MutationObserver(records => {
+      if (records.some(record => [...record.removedNodes].some(node => node.classList?.contains("portal-modal-backdrop")))
+          && document.activeElement === document.body && opener?.isConnected) opener.focus();
+    });
+    observer.observe(document.getElementById("root"), { childList: true, subtree: true });
+    document.addEventListener("focusin", rememberFocus);
+    document.addEventListener("keydown", trapFocus);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("focusin", rememberFocus);
+      document.removeEventListener("keydown", trapFocus);
+    };
+  }, []);
+
+  const [hasHeading, setHasHeading] = useState(true);
+  useEffect(() => {
+    const updateWorkspace = () => {
+      const title = main.current?.querySelector("h1");
+      setHasHeading(Boolean(title));
+      document.title = (title?.textContent || current?.label) + " · " + brandTitle;
+    };
+    updateWorkspace();
+    const observer = new MutationObserver(updateWorkspace);
+    observer.observe(main.current, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [current?.label, brandTitle]);
+  const Context = hasHeading ? "span" : "h1";
+
+  async function signOut() {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setLogoutError("");
+    try {
+      await onLogout();
+    } catch (error) {
+      setLogoutError(error.message || "Đăng xuất chưa thành công. Vui lòng thử lại.");
+    } finally {
+      setLogoutBusy(false);
+    }
+  }
+
+  function closeMenu() {
+    setMenuOpen(false);
+    requestAnimationFrame(() => menuButton.current?.focus());
+  }
+
+  useEffect(() => {
+    const selected = sidebar.current?.querySelector('[aria-current="page"]');
+    selected?.scrollIntoView({ block: "nearest" });
+    if (!menuOpen) return;
+    const skip = document.querySelector(".skip-link");
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    if (skip) skip.inert = true;
+    selected?.focus();
+    const wide = window.matchMedia("(min-width: 961px)");
+    const resize = () => { if (wide.matches) setMenuOpen(false); };
+    wide.addEventListener("change", resize);
+    return () => {
+      document.body.style.overflow = previous;
+      if (skip) skip.inert = false;
+      wide.removeEventListener("change", resize);
+    };
+  }, [menuOpen, activeTab]);
+
+  function drawerKey(event) {
+    if (!menuOpen) return;
+    if (event.key === "Escape") closeMenu();
+    if (event.key !== "Tab") return;
+    const buttons = sidebar.current.querySelectorAll("button:not(:disabled)");
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
+  const chip = <div className="portal-user-chip">
+    <Icon name="user" size={17} />
+    <span className="portal-user-name">{user.displayName || user.email}</span>
+    <span className={`role-badge role-badge--${user.role}`}>{labelFor("role", user.role)}</span>
+  </div>;
 
   return (
     <div className={`portal-shell portal-shell--${theme}`}>
-      {menuOpen && (
-        <button
-          type="button"
-          className="portal-backdrop"
-          aria-label="Đóng menu"
-          tabIndex={-1}
-          onClick={closeMenu}
-        />
-      )}
-      <aside id={sidebarId} ref={sidebar} className={`portal-sidebar${menuOpen ? " open" : ""}`}>
+      {menuOpen && <div className="portal-backdrop" aria-hidden="true" onClick={closeMenu} />}
+      <aside id={sidebarId} ref={sidebar} className={`portal-sidebar${menuOpen ? " open" : ""}`}
+        role={menuOpen ? "dialog" : undefined} aria-modal={menuOpen || undefined} aria-label="Trình đơn"
+        onKeyDown={drawerKey}>
+        {menuOpen && <button type="button" onClick={closeMenu}><Icon name="close" />Đóng trình đơn</button>}
         <PortalBrand theme={theme} title={brandTitle} subtitle={brandSubtitle} />
+        {menuOpen && chip}
         <nav className="portal-nav" aria-label={brandTitle}>
-          {navItems.map(({ id, label, icon, badge }) => (
-            <button
-              key={id}
-              type="button"
-              className={`portal-nav-item${id === activeTab ? " active" : ""}`}
-              aria-current={id === activeTab ? "page" : undefined}
-              onClick={() => {
-                setMenuOpen(false);
-                onTabChange(id);
-                main.current?.focus();
-              }}
-            >
-              <Icon name={icon} size={19} />
-              <span>{label}</span>
-              {badge != null && <span className="portal-nav-badge">{badge}</span>}
-            </button>
+          {[...groups].map(([group, items]) => (
+            <section className="portal-nav-group" key={group || theme}>
+              {group && <h2 className="portal-nav-group-label">{group.toLocaleUpperCase("vi")}</h2>}
+              {items.map(({ id, label, icon, badge }) => (
+                <button key={id} type="button" disabled={navigationBusy} className={`portal-nav-item${id === activeTab ? " active" : ""}`}
+                  aria-current={id === activeTab ? "page" : undefined}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    selectTab(id);
+                    requestAnimationFrame(() => {
+                      if (!document.querySelector(".portal-modal")) (main.current?.querySelector("h1") || main.current)?.focus();
+                    });
+                  }}>
+                  <Icon name={icon} size={19} />
+                  <span>{label}</span>
+                  {badge != null && <span className="portal-nav-badge">{badge}</span>}
+                </button>
+              ))}
+            </section>
           ))}
         </nav>
-        <div className="portal-sidebar-footer">
-          <a className="portal-back-link" href="/" onClick={(event) => followStorefrontLink(event, onGoStorefront)}>
-            <Icon name="back" size={17} /> Về trang người dùng
-          </a>
-        </div>
       </aside>
-      <div className="portal-frame">
+      <div className="portal-frame" inert={menuOpen} aria-hidden={menuOpen || undefined}>
         <header className="portal-header">
-          <button
-            ref={menuButton}
-            type="button"
-            className="portal-menu-btn"
-            aria-label={menuOpen ? "Đóng menu" : "Mở menu"}
-            aria-expanded={menuOpen}
-            aria-controls={sidebarId}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
+          <button ref={menuButton} type="button" className="portal-menu-btn"
+            aria-label={menuOpen ? "Đóng trình đơn" : "Mở trình đơn"}
+            aria-expanded={menuOpen} aria-controls={sidebarId} onClick={() => setMenuOpen(true)}>
             <span aria-hidden="true">☰</span>
           </button>
-          <h1 className="portal-header-title">{current?.label ?? brandTitle}</h1>
+          <Context className="portal-header-context">{current?.label ?? brandTitle}</Context>
           <div className="portal-header-actions">
-            <div className="portal-user-chip">
-              <Icon name="user" size={17} />
-              <span className="portal-user-name">{user.displayName || user.email}</span>
-              <span className={`role-badge role-badge--${user.role}`}>{roleLabel}</span>
-            </div>
-            <button type="button" className="portal-storefront-btn" onClick={onGoStorefront}>
-              Về cửa hàng <Icon name="external" size={16} />
+            {chip}
+            <button type="button" className="portal-logout-btn" disabled={logoutBusy || navigationBusy} onClick={signOut}>
+              {logoutBusy ? "Đang đăng xuất…" : "Đăng xuất"}
             </button>
-            <button type="button" className="portal-logout-btn" onClick={onLogout}>Đăng xuất</button>
           </div>
         </header>
-        <main id="main-content" ref={main} className="portal-main" tabIndex={-1}>{children}</main>
-        <footer className="portal-footer">
-          <span>© Nhà sách Conan · {brandTitle}</span>
-          <span><span className={`role-badge role-badge--${user.role}`}>{roleLabel}</span> · Hệ thống quản trị v2.0</span>
-        </footer>
+        {logoutError && <p className="alert portal-logout-error" role="alert">{logoutError}</p>}
+        <main id="main-content" ref={main} className="portal-main" tabIndex={-1}>
+          {unknownPath ? <section className="portal-card">
+            <h1>Không tìm thấy mục này</h1>
+            <button type="button" onClick={() => selectTab("overview")}>Về tổng quan</button>
+          </section> : children}
+        </main>
+        <footer className="portal-footer">© Nhà sách Conan</footer>
       </div>
     </div>
   );
 }
 
-export default function PortalShell({
-  theme, brandTitle, brandSubtitle, user, allowedRoles, onAuthSuccess, onLogout, onGoStorefront,
-  navItems, activeTab, onTabChange, children,
-}) {
+export default function PortalShell(props) {
+  const { theme, brandTitle, brandSubtitle, user, allowedRoles } = props;
   if (user === undefined) {
     return (
       <main id="main-content" tabIndex={-1} className={`portal-login-screen portal-login-screen--${theme}`}>
@@ -287,33 +356,6 @@ export default function PortalShell({
       </main>
     );
   }
-  if (!user || !allowedRoles.includes(user.role)) {
-    return (
-      <PortalLogin
-        theme={theme}
-        brandTitle={brandTitle}
-        brandSubtitle={brandSubtitle}
-        user={user}
-        allowedRoles={allowedRoles}
-        onAuthSuccess={onAuthSuccess}
-        onLogout={onLogout}
-        onGoStorefront={onGoStorefront}
-      />
-    );
-  }
-  return (
-    <PortalWorkspace
-      theme={theme}
-      brandTitle={brandTitle}
-      brandSubtitle={brandSubtitle}
-      user={user}
-      onLogout={onLogout}
-      onGoStorefront={onGoStorefront}
-      navItems={navItems}
-      activeTab={activeTab}
-      onTabChange={onTabChange}
-    >
-      {children}
-    </PortalWorkspace>
-  );
+  if (!user || !allowedRoles.includes(user.role)) return <PortalLogin {...props} />;
+  return <PortalWorkspace {...props} />;
 }

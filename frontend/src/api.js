@@ -25,7 +25,7 @@ export async function api(path, method = "GET", body, extra = {}) {
     headers["X-Conan-Request"] = "1";
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), path === "assistant/ask" ? 75000 : 20000);
+  const timeout = setTimeout(() => controller.abort(), path.endsWith("assistant/ask") ? 75000 : 20000);
   let response;
   let text;
   try {
@@ -54,12 +54,16 @@ export async function api(path, method = "GET", body, extra = {}) {
     if (response.status === 401 && !path.startsWith("auth/") && requestedRevision === sessionRevision) {
       window.dispatchEvent(new Event(sessionExpired));
     }
-    const message = response.status === 401
-      ? "Vui lòng đăng nhập lại để tiếp tục."
-      : response.status === 403
-        ? "Tài khoản của bạn không có quyền thực hiện thao tác này."
-        : "Không thể hoàn tất yêu cầu (" + response.status + ").";
-    throw Object.assign(new Error(data?.message || message), { status: response.status });
+    const fallback = {
+      401: "Vui lòng đăng nhập lại để tiếp tục.",
+      403: "Tài khoản của bạn không có quyền thực hiện thao tác này.",
+      404: "Không tìm thấy dữ liệu yêu cầu.",
+      409: "Dữ liệu đã thay đổi. Vui lòng kiểm tra lại.",
+      422: "Vui lòng kiểm tra lại các trường đã nhập.",
+      429: "Có quá nhiều yêu cầu. Vui lòng thử lại sau.",
+    }[response.status] || "Không thể hoàn tất yêu cầu. Vui lòng thử lại.";
+    const message = [data?.message, data?.detail].find((value) => typeof value === "string" && value.trim());
+    throw Object.assign(new Error(message || fallback), { status: response.status, code: data?.code });
   }
   if (response.status !== 204 && data == null) {
     throw new Error("Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại.");
