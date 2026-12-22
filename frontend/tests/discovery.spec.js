@@ -147,6 +147,9 @@ test("Copying an order code keeps the delivery progress and detail selectors int
   await page.goto("/don-hang");
   await page.getByRole("button", { name: "Xem chi tiết đơn 1234" }).click();
   await expect(page.locator("[aria-current=step]")).toHaveText("Đang giao");
+  const stepTops = await page.locator(".order-progress li").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(stepTops).toHaveLength(4);
+  expect(new Set(stepTops).size).toBe(1);
   await page.getByRole("button", { name: "Sao chép mã đơn" }).click();
   await expect(page.locator(".toast-stack")).toContainText("Đã sao chép mã đơn.");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(order.orderCode);

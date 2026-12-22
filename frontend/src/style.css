@@ -1391,8 +1391,8 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .order-card time, .order-id { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .order-card time { margin-top: 3px; font-size: .82rem; }
 .order-id { font-weight: 800; }
-.order-status:is([data-status="OUT_OF_STOCK"], [data-status="PAYMENT_FAILED"], [data-status="EXPIRED"]) { background: var(--negative-soft); color: var(--negative); }
-.order-status:is([data-status="PENDING"], [data-status="CONFIRMING"], [data-status="RELEASING"], [data-status="SHIPPED"]) { background: var(--accent-soft); color: var(--accent); }
+.order-status:is([data-status="OUT_OF_STOCK"], [data-status="PAYMENT_FAILED"], [data-status="EXPIRED"], [data-status="CANCELLED"]) { background: var(--negative-soft); color: var(--negative); }
+.order-status:is([data-status="PENDING"], [data-status="CONFIRMING"], [data-status="RELEASING"], [data-status="SHIPPED"], [data-status="RETURN_REQUESTED"], [data-status="RETURNED"]) { background: var(--accent-soft); color: var(--accent); }
 .order-meta { display: grid; gap: 13px; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 13px; margin: 13px 0; border-radius: 11px; background: #f7f6fa; }
 .order-meta dt { color: var(--muted); font-size: .8rem; }
 .order-meta dd { margin-top: 2px; font-weight: 750; overflow-wrap: anywhere; }
@@ -1400,8 +1400,8 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .order-lines li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; border-bottom: 1px solid var(--border); padding-block: 11px; overflow-wrap: anywhere; }
 .order-lines small { display: block; color: var(--muted); }
 .order-line-price { text-align: right; }
-.order-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: 17px 6px; }
-.order-progress li { position: relative; display: grid; justify-items: center; align-content: start; gap: 6px; padding-inline: 3px; color: var(--muted); text-align: center; font-size: .8rem; }
+.order-progress { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-block: 17px 10px; }
+.order-progress li { position: relative; display: grid; justify-items: center; align-content: start; gap: 6px; padding-inline: 4px; color: var(--muted); text-align: center; font-size: .8rem; line-height: 1.3; }
 .order-progress li:not(:first-child)::before { content: ""; position: absolute; top: 16px; left: -50%; width: 100%; height: 2px; background: var(--border); }
 .order-progress li[data-complete="true"]::before { background: #9485b7; }
 .progress-marker { z-index: 1; display: grid; place-items: center; width: 33px; height: 33px; border-radius: 50%; background: #f0eef2; color: var(--muted); }
