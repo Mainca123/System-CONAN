@@ -1,12 +1,97 @@
 import React, { useEffect, useRef, useState } from "react";
-import { api, money } from "./api";
+import { api, money, sessionVersion } from "./api";
 import Icon from "./Icon";
 
 const STARTERS = [
-  "Xin chào, bạn giúp được gì?",
-  "Tìm truyện trinh thám",
-  "Chính sách giao hàng",
+  "Gợi ý truyện dưới 100.000 đ",
+  "So sánh hai bộ truyện trinh thám",
+  "Truyện nào đang khuyến mãi và còn hàng?",
+  "Chính sách giao hàng và đổi trả",
 ];
+
+const modes = {
+  "rag-llm": "RAG + LLM",
+  "rag-chroma": "ChromaDB RAG",
+  "rag-mock": "RAG Grounded",
+  excerpt: "Trích tài liệu",
+  live: "Dữ liệu trực tiếp",
+};
+
+function AnswerText({ text }) {
+  const blocks = [];
+  let list;
+  for (const line of (text ?? "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^(?:•\s*|[-*]\s+)/.test(trimmed)) {
+      if (!list) {
+        list = [];
+        blocks.push(list);
+      }
+      list.push(trimmed.slice(1).trim());
+    } else {
+      list = null;
+      if (trimmed) blocks.push(trimmed);
+    }
+  }
+  return blocks.map((block, i) => Array.isArray(block)
+    ? <ul key={i}>{block.map((item, j) => <li key={j}>{item}</li>)}</ul>
+    : <p key={i}>{block}</p>);
+}
+
+function Recommendation({ product, onActions }) {
+  const { bookId, variantId, volume, edition, price, listPrice, promoted } = product;
+  const bookTitle = product.bookTitle || product.title;
+  const available = typeof product.available === "boolean"
+    ? (product.available ? product.availableStock ?? 1 : 0)
+    : product.available ?? product.availableStock ?? 0;
+  const canAdd = Boolean(variantId && available > 0);
+  const discounted = price != null && listPrice > price;
+  const version = [volume != null && `Tập ${volume}`, edition || product.format].filter(Boolean).join(" · ");
+
+  return (
+    <article className="chat-product" aria-label={bookTitle}>
+      <h4>{bookTitle}</h4>
+      <div className="chat-product-meta">
+        {version && <span className="edition-badge">{version}</span>}
+        <span className={`availability${available > 0 ? "" : " unavailable"}`}>
+          <span aria-hidden="true" />{available > 0 ? `Còn ${available} cuốn` : "Hết hàng"}
+        </span>
+      </div>
+      <div className="price-group">
+        <strong>{price != null ? money(price) : "Chưa mở bán"}</strong>
+        {discounted && <del className="price-original">{money(listPrice)}</del>}
+        {(discounted || promoted) && <span className="promo-badge">
+          {discounted ? `-${Math.round(100 * (listPrice - price) / listPrice)}%` : "Khuyến mãi"}
+        </span>}
+      </div>
+      <div className="chat-product-actions">
+        <button type="button" onClick={() => onActions([{ type: "OPEN_BOOK", bookId, bookTitle }])}>Xem chi tiết</button>
+        <button type="button" className="primary" disabled={!canAdd} onClick={() => onActions([{
+          type: "ADD_TO_CART", bookId, variantId, bookTitle, volume, edition, price, available, quantity: 1,
+        }])}>Thêm vào giỏ</button>
+      </div>
+    </article>
+  );
+}
+
+function Answer({ message, onActions }) {
+  const { mode, confidenceScore, answer, recommendedProducts } = message;
+  const percent = confidenceScore <= 1 ? confidenceScore * 100 : confidenceScore;
+  return (
+    <>
+      {modes[mode] && <span className="rag-status">
+        <Icon name="spark" size={14} /> {modes[mode]}
+        {confidenceScore > 0 && ` · ${Math.min(100, Math.round(percent))}%`}
+      </span>}
+      <AnswerText text={answer} />
+      {recommendedProducts?.length > 0 && <div className="chat-products">
+        {recommendedProducts.map((product, i) => (
+          <Recommendation key={product.variantId ?? i} product={product} onActions={onActions} />
+        ))}
+      </div>}
+    </>
+  );
+}
 
 function actionLabel(action) {
   if (action.type === "SEARCH") {
@@ -21,41 +106,60 @@ function actionLabel(action) {
   return null;
 }
 
-export default function AssistantChat({ close, messages, setMessages, onActions, onOpenCart }) {
+export default function AssistantChat({ open, close, onActions, onOpenCart }) {
+  const [messages, setMessages] = useState([]);
   const [q, input] = useState("");
   const [busy, wait] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const transcript = useRef(null);
+  const questionInput = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    questionInput.current?.focus({ preventScroll: true });
+    function onKeyDown(event) {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) close();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, close]);
 
   useEffect(() => {
     let active = true;
-    if (messages.length > 0) return;
     api("assistant/history").then((items) => {
       if (!active || !Array.isArray(items) || !items.length) return;
-      setMessages(items.map((item) => (item.role === "user"
+      setMessages((current) => current.length ? current : items.map((item) => (item.role === "user"
         ? { question: item.content }
-        : { answer: item.content, sources: item.sources, mode: item.mode, actions: item.actions })));
+        : { ...item, answer: item.content })));
     }).catch(() => {});
     return () => { active = false; };
   }, []);
 
   async function clearHistory() {
     if (busy) return;
+    setHistoryError("");
     try {
       await api("assistant/history", "DELETE");
       setMessages([]);
-    } catch {
-      // Ignore transient errors
+      questionInput.current?.focus();
+    } catch (error) {
+      setHistoryError(error.message);
     }
   }
 
   useEffect(() => {
     const current = transcript.current;
-    if (current) current.scrollTop = current.scrollHeight;
-  }, [messages, busy]);
+    if (!open || !current) return;
+    const last = current.lastElementChild;
+    current.scrollTop = last && last.offsetHeight > current.clientHeight
+      ? last.offsetTop - 12 : current.scrollHeight;
+  }, [messages, busy, open]);
 
   async function submitQuestion(text) {
     const question = text.trim();
     if (!question || busy) return;
+    const session = sessionVersion();
+    questionInput.current?.focus({ preventScroll: true });
     input("");
     wait(true);
     const history = messages
@@ -68,8 +172,9 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
     setMessages((m) => [...m, { question }]);
     try {
       const r = await api("assistant/ask", "POST", { question, history });
+      if (session !== sessionVersion()) return;
       setMessages((m) => [...m, r]);
-      if (r.actions?.length) onActions?.(r.actions);
+      if (r.actions?.length) onActions(r.actions, { showRecommendations: r.recommendedProducts?.length > 0 });
     } catch (e) {
       setMessages((m) => [...m, { answer: e.message }]);
     } finally {
@@ -83,7 +188,7 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
   }
 
   return (
-    <aside className="chat" id="conan-chat" aria-labelledby="chat-title">
+    <aside hidden={!open} className="chat" id="conan-chat" aria-labelledby="chat-title">
       <div className="chat-header">
         <div className="chat-heading">
           <span className="surface-icon"><Icon name="spark" size={20} /></span>
@@ -100,10 +205,11 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
           </button>
         </div>
       </div>
-      <section className="chat-transcript" ref={transcript} aria-live="polite">
+      <section className="chat-transcript" ref={transcript} role="log" aria-label="Hội thoại" aria-live="polite" tabIndex={0}>
+        {historyError && <p className="alert" role="alert">{historyError}</p>}
         {!messages.length && (
           <div className="answer">
-            Xin chào! Mình có thể tìm truyện trên kệ, mở chi tiết bộ truyện, kiểm tra giá/tồn kho và tự thêm tập bạn chọn vào giỏ hàng.
+            Bạn muốn đọc gì hôm nay? Mình có thể tìm truyện theo ngân sách, so sánh các bộ và kiểm tra giá, tồn kho cho bạn.
             <div className="chat-suggestions">
               {STARTERS.map((text) => (
                 <button key={text} type="button" className="chat-chip" onClick={() => submitQuestion(text)}>
@@ -115,7 +221,7 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
         )}
         {messages.map((m, i) => (
           <div key={i} className={m.question ? "question" : "answer"}>
-            {m.question ?? m.answer}
+            {m.question ?? <Answer message={m} onActions={onActions} />}
             {m.actions?.length > 0 && (
               <div className="chat-actions">
                 {m.actions.map((action, idx) => {
@@ -135,18 +241,18 @@ export default function AssistantChat({ close, messages, setMessages, onActions,
             )}
             {m.sources?.length > 0 && (
               <small>
-                {m.mode === "excerpt" ? "Trích tài liệu · " : ""}
-                {m.sources.join(" • ")}
+                Nguồn tham khảo · {m.sources.join(" • ")}
               </small>
             )}
           </div>
         ))}
-        {busy && <p className="chat-pending">Đang tra cứu…</p>}
+        {busy && <p className="chat-pending">Đang tra cứu<span className="typing-dots" aria-hidden="true"><i /><i /><i /></span></p>}
       </section>
       <form onSubmit={send}>
         <input
+          ref={questionInput}
           aria-label="Câu hỏi"
-          placeholder="Hỏi truyện, tìm kiếm hoặc thêm vào giỏ…"
+          placeholder="Hỏi về truyện, giá, ưu đãi…"
           maxLength="600"
           value={q}
           onChange={(e) => input(e.target.value)}

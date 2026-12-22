@@ -38,7 +38,11 @@ export default function HeaderSearch({
       }
     }
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    document.addEventListener("focusin", handleOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("focusin", handleOutside);
+    };
   }, [open]);
 
   const trimmed = draft.trim();
@@ -53,6 +57,12 @@ export default function HeaderSearch({
   }, [books, trimmed]);
 
   const showDropdown = open && trimmed.length > 0;
+
+  useEffect(() => {
+    if (showDropdown && activeIdx >= 0) {
+      document.getElementById(`${listId}-opt-${activeIdx}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [showDropdown, listId, activeIdx]);
 
   function handleSelect(bookId) {
     setOpen(false);
@@ -121,8 +131,8 @@ export default function HeaderSearch({
           placeholder="Tìm truyện, tác giả…"
           aria-label="Tìm truyện"
           aria-autocomplete="list"
-          aria-expanded={showDropdown}
-          aria-controls={showDropdown ? listId : undefined}
+          aria-expanded={showDropdown && matches.length > 0}
+          aria-controls={showDropdown && matches.length ? listId : undefined}
           aria-activedescendant={
             showDropdown && activeIdx >= 0 && matches[activeIdx]
               ? `${listId}-opt-${activeIdx}`
@@ -157,32 +167,35 @@ export default function HeaderSearch({
       </form>
 
       {showDropdown && (
-        <div className="search-suggestions" id={listId} role="listbox" aria-label="Gợi ý truyện">
+        <div className="search-suggestions">
           {matches.length > 0 ? (
             <>
-              {matches.map((b, idx) => (
-                <button
-                  key={b.id}
-                  id={`${listId}-opt-${idx}`}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeIdx}
-                  className={`search-suggestion-item${idx === activeIdx ? " active" : ""}`}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => handleSelect(b.id)}
-                >
-                  <BookCover book={b} size="mini" />
-                  <span className="search-suggestion-info">
-                    <strong className="search-suggestion-title">{b.title}</strong>
-                    <small className="search-suggestion-meta">
-                      {[b.author, b.genre].filter(Boolean).join(" · ")}
-                    </small>
-                  </span>
-                  <span className="search-suggestion-price">
-                    {b.price == null ? "Chưa mở bán" : money(b.price)}
-                  </span>
-                </button>
-              ))}
+              <div id={listId} role="listbox" aria-label="Gợi ý truyện">
+                {matches.map((b, idx) => (
+                  <button
+                    key={b.id}
+                    id={`${listId}-opt-${idx}`}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={idx === activeIdx}
+                    className={`search-suggestion-item${idx === activeIdx ? " active" : ""}`}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => handleSelect(b.id)}
+                  >
+                    <BookCover book={b} size="mini" />
+                    <span className="search-suggestion-info">
+                      <strong className="search-suggestion-title">{b.title}</strong>
+                      <small className="search-suggestion-meta">
+                        {[b.author, b.genre].filter(Boolean).join(" · ")}
+                      </small>
+                    </span>
+                    <span className="search-suggestion-price">
+                      {b.price == null ? "Chưa mở bán" : money(b.price)}
+                    </span>
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 className="search-suggestion-all"
@@ -196,7 +209,7 @@ export default function HeaderSearch({
               </button>
             </>
           ) : (
-            <div className="search-suggestion-empty">
+            <div className="search-suggestion-empty" role="status">
               Không có truyện khớp &ldquo;{trimmed}&rdquo;
             </div>
           )}

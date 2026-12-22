@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { api } from "./api";
 import AddressFields, { addressDraft, addressPayload } from "./AddressFields";
 import Icon from "./Icon";
+import { useToast } from "./Toast";
+import { useResource } from "./useResource";
 
 export default function Account({ user }) {
   const [profile, setProfile] = useState(null);
@@ -9,7 +11,9 @@ export default function Account({ user }) {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [shippingAddress, setShippingAddress] = useState(null);
-  const [wallet, setWallet] = useState([]);
+  const notify = useToast();
+  const { data: wallet = [], loading: walletLoading, error: walletError, reload: reloadWallet } = useResource("vouchers/wallet");
+  const [claiming, setClaiming] = useState(false);
   const [claimCode, setClaimCode] = useState("");
   const [voucherMsg, setVoucherMsg] = useState("");
   const [tab, setTab] = useState("profile");
@@ -18,12 +22,7 @@ export default function Account({ user }) {
   async function load() {
     setError("");
     try {
-      const [me, list] = await Promise.all([
-        api("accounts/me"),
-        api("vouchers/wallet").catch(() => []),
-      ]);
-      setProfile(me);
-      setWallet(Array.isArray(list) ? list : []);
+      setProfile(await api("accounts/me"));
       setShippingAddress(null);
     } catch (e) {
       setError(e.message);
@@ -31,16 +30,18 @@ export default function Account({ user }) {
   }
 
   async function claimVoucher(code) {
-    if (!code.trim()) return;
+    if (claiming || !code.trim()) return;
+    setClaiming(true);
     setVoucherMsg("");
     try {
       const claimed = await api(`vouchers/claim/${encodeURIComponent(code.trim())}`, "POST");
-      setVoucherMsg(`Đã lưu mã ${claimed.code} vào ví.`);
+      notify(`Đã lưu mã ${claimed.code} vào ví.`);
       setClaimCode("");
-      const list = await api("vouchers/wallet");
-      setWallet(Array.isArray(list) ? list : []);
+      reloadWallet();
     } catch (e) {
       setVoucherMsg(e.message);
+    } finally {
+      setClaiming(false);
     }
   }
 
@@ -58,6 +59,7 @@ export default function Account({ user }) {
       setProfile(await api("accounts/me", "PUT", { ...contact, ...addressPayload(shipping) }));
       setShippingAddress(null);
       setSaved(true);
+      notify("Đã lưu hồ sơ.", { announcedInline: true });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -75,12 +77,19 @@ export default function Account({ user }) {
     <section className="profile">
       <div className="page-heading">
         <h1>Tài khoản</h1>
-        <div className="filters" role="tablist" aria-label="Mục tài khoản">
-          <button type="button" role="tab" aria-selected={tab === "profile"} aria-pressed={tab === "profile"}
+        <div className="filters" role="tablist" aria-label="Mục tài khoản" onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const profileFirst = event.key === "Home" || (event.key !== "End" && tab === "vouchers");
+          const target = profileFirst ? "profile" : "vouchers";
+          setTab(target);
+          document.getElementById(`tab-${target}`).focus();
+        }}>
+          <button type="button" role="tab" id="tab-profile" aria-controls="profile-panel" aria-selected={tab === "profile"} tabIndex={tab === "profile" ? 0 : -1}
             className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>
             Hồ sơ cá nhân
           </button>
-          <button type="button" role="tab" aria-selected={tab === "vouchers"} aria-pressed={tab === "vouchers"}
+          <button type="button" role="tab" id="tab-vouchers" aria-controls="vouchers-panel" aria-selected={tab === "vouchers"} tabIndex={tab === "vouchers" ? 0 : -1}
             className={tab === "vouchers" ? "active" : ""} onClick={() => setTab("vouchers")}>
             Ví Voucher ({wallet.length})
           </button>
@@ -93,81 +102,80 @@ export default function Account({ user }) {
           <dl className="account-identity"><dt>Email đăng nhập</dt><dd>{user.email}</dd></dl>
         </aside>
         <div>
-          {tab === "profile" && (
-            <>
-              {error && <p role="alert" className="alert">{error}</p>}
-              {profile ? (
-                <form className="panel profile-form" onSubmit={save}>
-                  <fieldset disabled={busy}>
-                    <h2>Thông tin liên hệ</h2>
-                    <div className="contact-fields">
-                      <label>
-                        Tên hiển thị
-                        <input name="displayName" value={profile.displayName} onChange={change}
-                          autoComplete="name" required maxLength={100} />
-                      </label>
-                      <label>
-                        Điện thoại
-                        <input name="phone" type="tel" value={profile.phone} onChange={change}
-                          autoComplete="tel" maxLength={18} />
-                      </label>
-                    </div>
-                    <section className="profile-address">
-                      <h2 className="section-title"><Icon name="location" size={23} /> Địa chỉ giao hàng</h2>
-                      <AddressFields value={shipping} onChange={(value) => {
-                        setShippingAddress(value);
-                        setSaved(false);
-                      }} />
-                    </section>
-                    <button className="primary">{busy ? "Đang lưu…" : "Lưu hồ sơ"}</button>
-                  </fieldset>
-                  {saved && <p role="status" className="success-note"><Icon name="check" size={18} /> Đã lưu hồ sơ.</p>}
-                </form>
-              ) : error ? (
-                <button onClick={load}>Tải lại hồ sơ</button>
-              ) : (
-                <p role="status" className="loading-state">Đang tải hồ sơ…</p>
-              )}
-            </>
-          )}
-          {tab === "vouchers" && (
-            <section className="panel">
-              <h2>Ví Voucher</h2>
-              <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                <input
-                  aria-label="Nhập mã voucher để lưu"
-                  placeholder="Nhập mã voucher…"
-                  value={claimCode}
-                  onChange={(e) => setClaimCode(e.target.value)}
-                  maxLength={50}
-                />
-                <button type="button" onClick={() => claimVoucher(claimCode)} disabled={!claimCode.trim()}>
-                  Lưu mã
-                </button>
-              </div>
-              {voucherMsg && <p role="status" className="notice">{voucherMsg}</p>}
-              {!wallet.length ? <p>Chưa có mã giảm giá khả dụng.</p> : (
-                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
-                  {wallet.map((v) => (
-                    <li key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <span>
-                        <strong>{v.code}</strong> · {v.discountType === "PERCENT" ? `${v.discountValue}%` : `${v.discountValue} đ`}
-                        {v.applicableGenre ? ` (${v.applicableGenre})` : ""}
-                        {" · "}Còn {v.quantity} lượt
-                      </span>
-                      {v.owned ? (
-                        <span className="badge">Đã lưu</span>
-                      ) : v.visibility === "CLAIM_REQUIRED" ? (
-                        <button type="button" onClick={() => claimVoucher(v.code)}>Lưu</button>
-                      ) : (
-                        <span className="badge">Công khai</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
+          <div role="tabpanel" id="profile-panel" aria-labelledby="tab-profile" hidden={tab !== "profile"}>
+            {error && <p role="alert" className="alert">{error}</p>}
+            {profile ? (
+              <form className="panel profile-form" onSubmit={save}>
+                <fieldset disabled={busy}>
+                  <h2>Thông tin liên hệ</h2>
+                  <div className="contact-fields">
+                    <label>
+                      Tên hiển thị
+                      <input name="displayName" value={profile.displayName} onChange={change}
+                        autoComplete="name" required maxLength={100} />
+                    </label>
+                    <label>
+                      Điện thoại
+                      <input name="phone" type="tel" value={profile.phone} onChange={change}
+                        autoComplete="tel" maxLength={18} />
+                    </label>
+                  </div>
+                  <section className="profile-address">
+                    <h2 className="section-title"><Icon name="location" size={23} /> Địa chỉ giao hàng</h2>
+                    <AddressFields value={shipping} onChange={(value) => {
+                      setShippingAddress(value);
+                      setSaved(false);
+                    }} />
+                  </section>
+                  <button className="primary">{busy ? "Đang lưu…" : "Lưu hồ sơ"}</button>
+                </fieldset>
+                {saved && <p role="status" className="success-note"><Icon name="check" size={18} /> Đã lưu hồ sơ.</p>}
+              </form>
+            ) : error ? (
+              <button onClick={load}>Tải lại hồ sơ</button>
+            ) : (
+              <p role="status" className="loading-state">Đang tải hồ sơ…</p>
+            )}
+          </div>
+          <section role="tabpanel" id="vouchers-panel" aria-labelledby="tab-vouchers" className="panel" hidden={tab !== "vouchers"}>
+            <h2>Ví Voucher</h2>
+            <form className="voucher-claim" onSubmit={(event) => { event.preventDefault(); claimVoucher(claimCode); }}>
+              <input
+                aria-label="Nhập mã voucher để lưu"
+                placeholder="Nhập mã voucher…"
+                value={claimCode}
+                onChange={(e) => setClaimCode(e.target.value)}
+                maxLength={50}
+              />
+              <button type="submit" disabled={claiming || !claimCode.trim()}>
+                Lưu mã
+              </button>
+            </form>
+            {voucherMsg && <p role="alert" className="alert">{voucherMsg}</p>}
+            {walletError && <p role="alert" className="alert">{walletError.message} <button onClick={reloadWallet}>Thử lại</button></p>}
+            {walletLoading && <p role="status" className="loading-state">Đang tải ví voucher…</p>}
+            {!walletError && !walletLoading && !wallet.length && <p className="empty-hint">Chưa có mã giảm giá khả dụng. Nhập mã để lưu vào ví.</p>}
+            {!!wallet.length && (
+              <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
+                {wallet.map((v) => (
+                  <li key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span>
+                      <strong>{v.code}</strong> · {v.discountType === "PERCENT" ? `${v.discountValue}%` : `${v.discountValue} đ`}
+                      {v.applicableGenre ? ` (${v.applicableGenre})` : ""}
+                      {" · "}Còn {v.quantity} lượt
+                    </span>
+                    {v.owned ? (
+                      <span className="badge">Đã lưu</span>
+                    ) : v.visibility === "CLAIM_REQUIRED" ? (
+                      <button type="button" disabled={claiming} onClick={() => claimVoucher(v.code)}>Lưu</button>
+                    ) : (
+                      <span className="badge">Công khai</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       </div>
     </section>

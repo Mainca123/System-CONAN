@@ -65,7 +65,6 @@ public class PromotionServiceImpl implements PromotionService {
     applyFields(entity, request, targets);
     entity.setStatus(PromotionStatus.DRAFT);
     campaigns.persist(entity);
-    catalog.promotionsChanged();
     return mapper.toResponse(entity, Instant.now());
   }
 
@@ -85,7 +84,6 @@ public class PromotionServiceImpl implements PromotionService {
       throw new BusinessException(400, "Giới hạn lượt dùng không được nhỏ hơn số lượt đã sử dụng.");
     }
     applyFields(entity, request, targets);
-    catalog.promotionsChanged();
     return mapper.toResponse(entity, Instant.now());
   }
 
@@ -98,7 +96,7 @@ public class PromotionServiceImpl implements PromotionService {
       return mapper.toResponse(entity, Instant.now());
     }
     entity.setStatus(PromotionStatus.ACTIVE);
-    catalog.promotionsChanged();
+    catalog.promotionsChanged(mapper.toSnapshot(entity));
     return mapper.toResponse(entity, Instant.now());
   }
 
@@ -111,7 +109,7 @@ public class PromotionServiceImpl implements PromotionService {
       throw new BusinessException(409, "Chỉ có thể tạm dừng chiến dịch đang hoạt động.");
     }
     entity.setStatus(PromotionStatus.PAUSED);
-    catalog.promotionsChanged();
+    catalog.promotionsChanged(mapper.toSnapshot(entity));
     return mapper.toResponse(entity, Instant.now());
   }
 

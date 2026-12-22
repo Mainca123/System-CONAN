@@ -330,9 +330,11 @@ public class CatalogServiceImpl implements CatalogService {
   }
 
   @Override
-  public void promotionsChanged() {
+  public void promotionsChanged(PricingPolicy.CampaignSnapshot campaign) {
     evictCache();
-    if (events.isEnabled()) books.list("active", true).forEach(this::publish);
+    if (!events.isEnabled()) return;
+    // Use the same BOOK / AUTHOR / GENRE matching rules as checkout, even after a pause.
+    books.list("active", true).stream().filter(book -> campaign.covers(scopeOf(book))).forEach(this::publish);
   }
 
   private BookDetailResponse publish(BookEntity book) {

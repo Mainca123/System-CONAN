@@ -74,17 +74,30 @@ class Services:
             self.retry_thread.join()
 
 REPORTS = [
-    (("hoan tra", "tra hang", "hoan tien"), "RETURNS", "orders", {"pendingReturns": "Yêu cầu hoàn trả đang chờ"}),
-    (("khuyen mai", "giam gia", "uu dai"), "GENERAL", "catalog", {"activePromotions": "Khuyến mãi đang hoạt động"}),
-    (("ton kho", "sap het", "het hang"), "INVENTORY", "catalog",
-     {"totalBooks": "Đầu sách", "totalSkus": "Phiên bản", "lowStockSkus": "Sắp hết", "outOfStockSkus": "Hết hàng"}),
-    (("doanh thu", "doanh so", "tong thu"), "REVENUE", "orders",
-     {"totalRevenue": "Tổng doanh thu (đ)", "todayRevenue": "Doanh thu hôm nay (đ)"}),
-    (("doi soat", "thanh toan"), "GENERAL", "orders", {"unreconciledPayments": "Thanh toán chưa đối soát"}),
-    (("don hang", "so don", "trang thai don"), "ORDERS", "orders",
-     {"totalOrders": "Tổng đơn", "confirmedOrders": "Đã xác nhận", "pendingOrders": "Đang chờ",
-      "cancelledOrders": "Đã hủy", "completedOrders": "Hoàn tất"}),
+    (("doanh thu", "doanh so", "tong thu", "tien ban sach", "thu duoc bao nhieu"), "REVENUE", "orders",
+     {"totalRevenue": "Tổng doanh thu", "todayRevenue": "Doanh thu hôm nay"}),
+    (("don hang", "so don", "trang thai don", "bao nhieu don", "don cho", "don da huy"), "ORDERS", "orders",
+     {"totalOrders": "Tổng đơn hàng", "pendingOrders": "Đơn đang chờ", "confirmedOrders": "Đơn đã xác nhận",
+      "completedOrders": "Đơn hoàn tất", "cancelledOrders": "Đơn đã hủy"}),
+    (("hoan tra", "tra hang", "hoan tien", "doi tra", "don hoan", "yeu cau tra"), "RETURNS", "orders",
+     {"pendingReturns": "Yêu cầu hoàn trả đang chờ"}),
+    (("doi soat", "thanh toan", "giao dich"), "GENERAL", "orders",
+     {"unreconciledPayments": "Thanh toán chưa đối soát"}),
+    (("ton kho", "hang ton", "sap het", "het hang", "con trong kho", "kiem kho", "ton thap"), "INVENTORY", "catalog",
+     {"totalBooks": "Đầu sách", "totalSkus": "Phiên bản", "lowStockSkus": "Phiên bản sắp hết hàng",
+      "outOfStockSkus": "Phiên bản hết hàng"}),
+    (("khuyen mai", "giam gia", "uu dai", "chien dich"), "PROMOTIONS", "catalog",
+     {"activePromotions": "Khuyến mãi đang hoạt động"}),
 ]
+# The four primary counters above remain available on older order services.
+OTHER_STATUSES = {
+    "CONFIRMING": "Đang xác nhận", "RELEASING": "Đang giải phóng tồn kho",
+    "SHIPPED": "Đang giao", "DELIVERED": "Đã giao", "RETURN_REQUESTED": "Đã yêu cầu trả hàng",
+    "RETURNED": "Đã trả hàng", "REFUNDED": "Đã hoàn tiền", "OUT_OF_STOCK": "Thiếu hàng",
+    "PAYMENT_FAILED": "Thanh toán thất bại", "EXPIRED": "Đã hết hạn",
+}
+OVERVIEW = ("tong quan", "tong hop", "bao cao kinh doanh", "tinh hinh kinh doanh", "hoat dong nha sach",
+            "bao cao hien tai", "bao cao hom nay", "toan canh")
 REFUSE = ("xoa", "sua", "cap nhat", "tao moi", "huy giup", "chay lenh", "sql", "drop", "select", "insert",
           "update", "delete", "alter", "truncate", "email", "mat khau", "so dien thoai", "dia chi", "sdt",
           "pii", "thong tin ca nhan", "cookie", "token", "hash", "password", "du bao", "du doan", "tuong lai",
@@ -97,16 +110,16 @@ REFUSE = ("xoa", "sua", "cap nhat", "tao moi", "huy giup", "chay lenh", "sql", "
 def business_answer(services, question):
     q = fold(question)
     reports = [r for r in REPORTS if mentions(q, r[0])]
-    if not reports and mentions(q, ("tong quan", "bao cao kinh doanh")):
+    if len(reports) > 1 or mentions(q, OVERVIEW):
         reports = REPORTS
     if not reports or mentions(q, REFUSE):
         return dict(answer="Mình chỉ có thể tra cứu số liệu kinh doanh hiện có của nhà sách.",
                     intent="GENERAL", metrics={}, refused=True)
-    intent = reports[0][1] if len(reports) == 1 else "GENERAL"
+    intent = reports[0][1] if len(reports) == 1 else "OVERVIEW"
     urls = {"catalog": services.catalog + "/internal/catalog/summary",
             "orders": services.orders + "/internal/orders/business-metrics"}
     data, metrics, lines = {}, {}, []
-    for _, _, service, fields in reports:
+    for _, section, service, fields in reports:
         if service not in data:
             try:
                 item = services.fetch(urls[service])
@@ -115,13 +128,23 @@ def business_answer(services, question):
                 data[service] = {}
         row = data[service]
         for key, label in fields.items():
-            if type(row.get(key)) in (int, float):
+            if type(row.get(key)) is int:
                 metrics[key] = row[key]
-                lines.append(f"{label}: {row[key]:,}".replace(",", "."))
+                unit = " đ" if section == "REVENUE" else ""
+                lines.append(f"{label}: {row[key]:,}{unit}".replace(",", "."))
         if not any(k in metrics for k in fields):
-            lines.append("Chưa lấy được số liệu trực tiếp cho mục này")
-        if "lowStockSkus" in fields:
-            for sku in (row.get("lowStockItems") or [])[:5]:
-                if isinstance(sku, dict) and sku.get("title") and type(sku.get("available")) is int:
+            lines.append("Chưa lấy được số liệu trực tiếp: " + next(iter(fields.values())).lower())
+        if section == "ORDERS" and isinstance(row.get("ordersByStatus"), dict):
+            for status, label in OTHER_STATUSES.items():
+                count = row["ordersByStatus"].get(status)
+                if type(count) is int and count > 0:
+                    key = status.lower().split("_")
+                    metrics[key[0] + "".join(part.title() for part in key[1:]) + "Orders"] = count
+                    lines.append(f"{label}: {count:,}".replace(",", "."))
+        if section == "INVENTORY" and isinstance(row.get("lowStockItems"), list):
+            for sku in row["lowStockItems"][:5]:
+                if isinstance(sku, dict) and isinstance(sku.get("title"), str) and type(sku.get("available")) is int:
                     lines.append(f'{sku["title"]} ({sku.get("format", "")}): còn {sku["available"]} cuốn')
-    return dict(answer=" · ".join(lines) + ".", intent=intent, metrics=metrics, refused=False)
+    heading = "Tổng quan kinh doanh của Nhà sách Conan" if intent == "OVERVIEW" else "Số liệu hiện tại của Nhà sách Conan"
+    return dict(answer=heading + "\n" + "\n".join("• " + line for line in lines),
+                intent=intent, metrics=metrics, refused=False)

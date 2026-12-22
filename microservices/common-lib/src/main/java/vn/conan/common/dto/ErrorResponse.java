@@ -1,5 +1,6 @@
 package vn.conan.common.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.List;
@@ -10,7 +11,7 @@ public record ErrorResponse(
     String message,
     String code,
     String requestId,
-    Instant timestamp,
+    @JsonFormat(shape = JsonFormat.Shape.STRING, timezone = "UTC") Instant timestamp,
     List<FieldError> errors) {
 
   public record FieldError(String field, String message) {}

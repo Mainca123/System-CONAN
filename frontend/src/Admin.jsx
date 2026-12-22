@@ -3,7 +3,7 @@ import { api } from "./api";
 import BookManager, { Fields } from "./BookManager";
 import Icon from "./Icon";
 import { ReconciliationPanel, ReturnsPanel } from "./OperationsPanels";
-import PortalShell, { PortalKpis, portalRoleLabels } from "./PortalShell";
+import PortalShell, { ListState, PortalKpis, portalRoleLabels } from "./PortalShell";
 import { useResource } from "./useResource";
 
 const adminRoles = ["admin"];
@@ -289,11 +289,13 @@ function AccountManagement({ user, users }) {
         <ResourceError resource={users} />
 
         {!users.loading && !users.error && filteredUsers.length === 0 && (
-          <p className="panel">
+          <div className="panel empty-state">
+            <span className="surface-icon"><Icon name="user" size={24} /></span>
             {userList.length
               ? "Không tìm thấy tài khoản phù hợp với bộ lọc."
               : "Chưa có tài khoản nào."}
-          </p>
+            {(roleFilter || userQuery) && <button type="button" onClick={() => { setRoleFilter(""); setUserQuery(""); }}>Xóa bộ lọc</button>}
+          </div>
         )}
 
         {!!filteredUsers.length && (
@@ -764,7 +766,7 @@ function VoucherManagement() {
             <Icon name="refresh" size={16} /> Làm mới
           </button>
         </div>
-        {!list.length ? <p>Chưa có mã giảm giá nào.</p> : (
+        {!list.length ? <ListState resource={vouchers}>Chưa có mã giảm giá nào. Tạo mã đầu tiên ở biểu mẫu phía trên.</ListState> : (
           <div className="portal-table-wrap">
             <table className="portal-table">
               <thead>
@@ -913,7 +915,7 @@ function StockLogsPanel() {
         </button>
       </div>
       <ResourceError resource={logs} />
-      {!list.length ? <p>Chưa có biến động kho nào.</p> : (
+      {!list.length ? <ListState resource={logs}>Chưa có biến động kho nào.</ListState> : (
         <div className="portal-table-wrap">
           <table className="portal-table">
             <thead>
@@ -1078,7 +1080,7 @@ function PromotionManagement() {
             <Icon name="refresh" size={16} /> Làm mới
           </button>
         </div>
-        {!list.length ? <p>Chưa có chiến dịch khuyến mãi nào.</p> : (
+        {!list.length ? <ListState resource={promotions}>Chưa có chiến dịch khuyến mãi nào.</ListState> : (
           <div className="portal-table-wrap">
             <table className="portal-table">
               <thead>
@@ -1127,6 +1129,7 @@ function AdminOverview({ users, settings, catalog, onTabChange }) {
       <ResourceError resource={users} />
       <ResourceError resource={catalog} />
       <ResourceError resource={settings} />
+      {(users.loading || catalog.loading || settings.loading) && <p className="loading-state" role="status">Đang tải số liệu hệ thống…</p>}
       <PortalKpis
         label="Chỉ số hệ thống"
         items={[

@@ -26,6 +26,9 @@ class CatalogContractTest {
 
   @Test
   void exposesOperationalEndpoints() {
+    given().get("/q/health/ready").then().statusCode(200)
+        .body("checks.find { it.name == 'catalog-service' }.data.rabbitmq", equalTo("disabled"));
+    given().get("/q/health/live").then().statusCode(200).body("status", equalTo("UP"));
     given().get("/q/health").then().statusCode(200).body("status", equalTo("UP"));
     given().get("/q/metrics").then().statusCode(200).body(containsString("jvm_"));
     given().get("/q/swagger-ui/").then().statusCode(200).body(containsString("SwaggerUIBundle"));
@@ -96,7 +99,8 @@ class CatalogContractTest {
   @Test
   void servesSeededBooksAndRequiresTrustedGatewayForWrites() {
     given().get("/api/catalog").then().statusCode(200).body("size()", greaterThanOrEqualTo(15));
-    given().get("/internal/catalog/summary").then().statusCode(403);
+    given().header("X-Request-Id", "catalog-test").get("/internal/catalog/summary").then().statusCode(403)
+        .header("X-Request-Id", "catalog-test").body("requestId", equalTo("catalog-test"));
     var book = Map.of("title","Gateway test", "author","A", "genre","Test", "description","Example");
     given().contentType("application/json").header("X-Conan-Request","1").header("X-User-Id","user")
         .header("X-User-Role","admin").body(book).post("/api/catalog").then().statusCode(401);

@@ -25,12 +25,19 @@ public abstract class RabbitEventBus {
   @Inject DataSource dataSource;
   private Connection connection;
   private Channel channel;
+  // Only expose a fully declared/bound channel. Probes must never wait on the worker lock.
+  private volatile Channel readyChannel;
   private long nextAttempt;
 
   protected abstract String table();
   protected abstract void dispatchBatch() throws Exception;
 
   public boolean isEnabled() { return enabled; }
+
+  public boolean isConnected() {
+    Channel current = readyChannel;
+    return current != null && current.isOpen();
+  }
 
   public void enqueue(String key, Object event) {
     if (!enabled) return;
@@ -75,6 +82,7 @@ public abstract class RabbitEventBus {
     bind("rag.order.events", "order.paid");
     bind("rag.catalog.sync", "catalog.book.upserted", "catalog.book.deleted");
     channel.confirmSelect();
+    readyChannel = channel;
   }
 
   private void bind(String queue, String... keys) throws java.io.IOException {
@@ -102,6 +110,7 @@ public abstract class RabbitEventBus {
 
   @PreDestroy
   protected synchronized void close() {
+    readyChannel = null;
     if (connection != null) connection.abort();
     channel = null;
     connection = null;

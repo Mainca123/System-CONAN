@@ -5,6 +5,7 @@ import { cartLimit, maxCartQuantity } from "./cartConstants";
 import HeaderSearch from "./HeaderSearch";
 import Icon from "./Icon";
 import { BookDetail, Storefront } from "./Storefront";
+import { ToastProvider, useToast } from "./Toast";
 import { useResource } from "./useResource";
 import "./style.css";
 
@@ -67,9 +68,10 @@ function App() {
   const [cartVersion, setCartVersion] = useState(0);
   const [placedOrder, setPlacedOrder] = useState(null);
   const [appError, setAppError] = useState("");
-  const [notice, setNotice] = useState("");
+  const notify = useToast();
   const [chat, setChat] = useState(false);
-  const [chatMessages, setChatMessages] = useState([]);
+  const [chatMounted, setChatMounted] = useState(false);
+  const chatButton = useRef(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGenre, setSelectedGenre] = useState("");
   const [cartMounted, setCartMounted] = useState(() => readRoute().page === "cart");
@@ -131,11 +133,10 @@ function App() {
     return () => window.removeEventListener("popstate", backOrForward);
   }, []);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), 3200);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  const closeChat = useCallback(() => {
+    setChat(false);
+    chatButton.current?.focus({ preventScroll: true });
+  }, []);
 
   function go(path) {
     if (path !== window.location.pathname) window.history.pushState(null, "", path);
@@ -144,11 +145,11 @@ function App() {
     window.scrollTo(0, 0);
   }
 
-  function goShelf() {
+  function goShelf({ keepFocus = false } = {}) {
     if (page !== "shop") go(paths.shop);
     requestAnimationFrame(() => {
       const shelf = document.getElementById("ke-truyen");
-      shelf?.focus({ preventScroll: true });
+      if (!keepFocus) shelf?.focus({ preventScroll: true });
       shelf?.scrollIntoView({ block: "start" });
     });
   }
@@ -180,21 +181,25 @@ function App() {
       return existing ? items.map((row) => row.sku === item.sku ? next : row) : [...items, next];
     });
     setAppError("");
-    setNotice(qtyToAdd > 1 ? `Đã thêm ${qtyToAdd} cuốn vào giỏ hàng` : "Đã thêm vào giỏ hàng");
+    const added = Math.min(qtyToAdd, maxAllowed - (line?.qty ?? 0));
+    notify(added > 1 ? `Đã thêm ${added} cuốn vào giỏ hàng` : "Đã thêm vào giỏ hàng");
     return true;
   }
 
-  function runAssistantActions(actions) {
+  function runAssistantActions(actions, { showRecommendations = false } = {}) {
     if (!Array.isArray(actions) || !actions.length) return;
     for (const action of actions) {
       if (action.type === "SEARCH") {
+        if (!showRecommendations) setChat(false);
         setSearchQuery(action.query ?? "");
         setSelectedGenre(action.genre ?? "");
-        goShelf();
+        goShelf({ keepFocus: showRecommendations });
       } else if (action.type === "OPEN_BOOK" && action.bookId) {
+        setChat(false);
         go(`/truyen/${encodeURIComponent(action.bookId)}`);
+        document.getElementById("main-content")?.focus({ preventScroll: true });
       } else if (action.type === "ADD_TO_CART" && action.bookId && action.variantId) {
-        add(
+        const added = add(
           { id: action.bookId, title: action.bookTitle },
           {
             id: action.variantId,
@@ -205,8 +210,14 @@ function App() {
           },
           action.quantity ?? 1,
         );
+        if (!added) {
+          setChat(false);
+          document.getElementById("main-content")?.focus();
+        }
       } else if (action.type === "OPEN_CART") {
+        setChat(false);
         go(paths.cart);
+        document.getElementById("main-content")?.focus({ preventScroll: true });
       }
     }
   }
@@ -220,6 +231,9 @@ function App() {
     setLogoutBusy(true);
     try {
       await api("auth/logout", "POST");
+      setChat(false);
+      setChatMounted(false);
+      notify("Đã đăng xuất.");
       changeSession(null);
       setCartVersion((value) => value + 1);
       if (["orders", "account", "admin", "bookstore"].includes(readRoute().page)) go(paths.shop);
@@ -271,7 +285,6 @@ function App() {
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
   return (
     <>
-      <a className="skip-link" href="#main-content">Đến nội dung chính</a>
       <header className="site-header">
         <div className="bar">
           <button className="brand" aria-label="Trang chủ Nhà sách Conan" onClick={() => go(paths.shop)}>
@@ -307,7 +320,7 @@ function App() {
           </div>
         </div>
       </header>
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         {appError && <p role="alert" className="alert">{appError}</p>}
         <div hidden={page !== "shop"}>
           <Storefront
@@ -361,18 +374,18 @@ function App() {
           <button className="text-button" onClick={goShelf}>Xem danh mục <Icon name="external" size={15} /></button>
         </div>
       </footer>
-      {notice && <div role="status" className="toast"><Icon name="check" size={19} /> {notice}</div>}
-      <button className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined} onClick={() => setChat((value) => !value)}>
+      <button ref={chatButton} className="chatButton" aria-label="Trợ lý Conan" aria-expanded={chat} aria-controls={chat ? "conan-chat" : undefined}
+        onClick={() => { setChatMounted(true); setChat(!chat); }}>
         <Icon name={chat ? "close" : "spark"} size={21} /> <span>Trợ lý Conan</span>
       </button>
-      {chat && (
+      {chatMounted && user !== undefined && (
         <Suspense fallback={null}>
           <AssistantChat
-            close={() => setChat(false)}
-            messages={chatMessages}
-            setMessages={setChatMessages}
+            key={user?.id ?? "guest"}
+            open={chat}
+            close={closeChat}
             onActions={runAssistantActions}
-            onOpenCart={() => go(paths.cart)}
+            onOpenCart={() => runAssistantActions([{ type: "OPEN_CART" }])}
           />
         </Suspense>
       )}
@@ -391,4 +404,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <ToastProvider>
+    <a className="skip-link" href="#main-content">Chuyển tới nội dung chính</a>
+    <App />
+  </ToastProvider>,
+);

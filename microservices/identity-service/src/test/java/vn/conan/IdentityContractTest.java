@@ -25,12 +25,28 @@ class IdentityContractTest {
   }
 
   @Test
+  void tracesErrorsAndOnlyCachesPublicDirectories() {
+    for (String path : new String[]{"/api/addresses/provinces", "/api/addresses/provinces/01/wards"}) {
+      given().get(path).then().statusCode(200).header("Cache-Control", "public, max-age=3600")
+          .header("X-Request-Id", not(emptyOrNullString()));
+    }
+    String id = "request-identity-1";
+    given().header("X-Request-Id", id).contentType("application/json").body("{}")
+        .post("/api/auth/login").then().statusCode(403).header("Cache-Control", "no-store")
+        .header("X-Request-Id", id).body("requestId", equalTo(id)).body("code", equalTo("CSRF_REJECTED"))
+        .body("message", not(emptyOrNullString())).body("timestamp", matchesPattern("\\d{4}-.*T.*Z"));
+    given().header("X-Request-Id", "unsafe value").get("/api/auth/missing").then().statusCode(404)
+        .header("X-Request-Id", matchesPattern("[0-9a-f-]{36}")).header("Cache-Control", "no-store");
+  }
+
+  @Test
   void authenticatesAndIntrospectsCookieSessions() {
     var credentials = Map.of("email", "reader@example.test", "password", "Conan-test-123!");
     String name = "Bạn đọc";
     json().body(Map.of("email", credentials.get("email"), "password", credentials.get("password"),
         "displayName", name)).post("/api/auth/register").then().statusCode(201).body("role", equalTo("customer"));
     String cookie = json().body(credentials).post("/api/auth/login").then().statusCode(200)
+        .header("Cache-Control", "no-store")
         .extract().cookie("conan_session");
     given().cookie("conan_session", cookie).get("/api/auth/me").then().statusCode(200)
         .body("email", equalTo(credentials.get("email")));

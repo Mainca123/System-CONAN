@@ -93,6 +93,11 @@ def test_variant_filters_ranking_and_java_response(api):
     assert result["mode"] == "rag-mock"
     p, = result["recommendedProducts"]
     assert (p["bookId"], p["variantId"], p["price"], p["availableStock"]) == (7, 11, 130000, 5)
+    assert p["title"] == p["bookTitle"] == BOOK["title"]
+    assert p["edition"] == p["format"] == "Bìa cứng"
+    assert (p["volume"], p["available"], p["listPrice"]) == (3, 5, 160000)
+    assert p["promoted"] is p["hasPromotion"] is True
+    assert p["score"] == p["confidenceScore"] == result["confidenceScore"]
     assert 0 < result["confidenceScore"] <= 1
     assert "130.000 đ" in result["answer"] and "còn 5" in result["answer"]
     assert result["sources"] == [BOOK["title"]] and result["actions"] == []
@@ -106,6 +111,14 @@ def test_variant_filters_ranking_and_java_response(api):
                                         "history": [{"role": "user", "text": "Xin chào"}]}).json()
     assert {p["bookId"] for p in result["recommendedProducts"]} == {7, 8}
     assert ask(api, "So sánh Haibara với Heiji")["sources"] == [BOOK["title"]]
+
+
+def test_card_style_variant_can_supply_separate_list_price(api):
+    variant = {"id": 21, "edition": "Bìa cứng", "volume": 1, "price": 120000, "listPrice": 150000,
+               "availableStock": 4}
+    api.post("/api/sync-product", json={**KID, "variants": [variant]}).raise_for_status()
+    card, = ask(api, "Gợi ý Kaito Kid đang khuyến mãi")["recommendedProducts"]
+    assert (card["price"], card["listPrice"], card["available"], card["promoted"]) == (120000, 150000, 4, True)
 
 
 def test_frontend_actions_history_isolation(api):
@@ -201,7 +214,7 @@ def test_live_startup_reindex_business_and_payment_redelivery(monkeypatch):
         assert calls == ["/internal/catalog/books-for-rag"]
         for question, field, intent in [("Doanh thu", "totalRevenue", "REVENUE"), ("Đơn hàng", "totalOrders", "ORDERS"),
                                         ("Tồn kho sắp hết", "lowStockSkus", "INVENTORY"),
-                                        ("Khuyến mãi", "activePromotions", "GENERAL"),
+                                        ("Khuyến mãi", "activePromotions", "PROMOTIONS"),
                                         ("Hoàn trả", "pendingReturns", "RETURNS"),
                                         ("Đối soát thanh toán", "unreconciledPayments", "GENERAL")]:
             result = c.post(BUSINESS, json={"question": question}, headers=ADMIN).json()
@@ -222,6 +235,37 @@ def test_live_startup_reindex_business_and_payment_redelivery(monkeypatch):
         assert channel.basic_ack.call_count == 4
         deliver("catalog.book.upserted", {})
         channel.basic_reject.assert_called_once_with(delivery_tag=5, requeue=False)
+
+
+def test_business_overview_uses_both_live_services_once_and_handles_partial_outage():
+    orders = dict(totalRevenue=765000, todayRevenue=30000, totalOrders=12, confirmedOrders=4, pendingOrders=2,
+                  completedOrders=3, cancelledOrders=1, pendingReturns=2, unreconciledPayments=1)
+    catalog = dict(totalBooks=12, totalSkus=23, lowStockSkus=1, outOfStockSkus=0, activePromotions=3)
+    calls = []
+
+    def upstream(req):
+        assert req.headers["X-Internal-Auth"] == ADMIN["X-Internal-Auth"]
+        calls.append(req.url.path)
+        if req.url.path == "/internal/orders/business-metrics":
+            return httpx.Response(200, json={**orders, "email": "private@example.test",
+                                            "ordersByStatus": {"SHIPPED": 2, "PENDING": 2, "UNKNOWN": 1}})
+        assert req.url.path == "/internal/catalog/summary"
+        if len(calls) > 2:
+            return httpx.Response(503)
+        return httpx.Response(200, json={**catalog, "lowStockItems": [
+            {"title": "Magic Kaito", "format": "Bìa cứng", "available": 1}]})
+
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        report = client.post(BUSINESS, headers=ADMIN, json={"question": "Báo cáo doanh thu và tồn kho hiện tại"}).json()
+        assert report["intent"] == "OVERVIEW" and not report["refused"]
+        assert len(calls) == len(set(calls)) == 2
+        assert report["metrics"] == {**orders, **catalog, "shippedOrders": 2} and "private@" not in str(report)
+        assert "Đang giao: 2" in report["answer"]
+        for phrase in ("• Tổng doanh thu: 765.000 đ", "Doanh thu hôm nay: 30.000 đ", "Magic Kaito (Bìa cứng): còn 1",
+                       "Thanh toán chưa đối soát: 1", "Khuyến mãi đang hoạt động: 3", "hoàn trả đang chờ: 2"):
+            assert phrase in report["answer"]
+        partial = client.post(BUSINESS, headers=ADMIN, json={"question": "Tổng quan kinh doanh"}).json()
+        assert partial["metrics"] == dict(orders, shippedOrders=2) and "Chưa lấy được" in partial["answer"]
 
 
 def test_seed_fallback_unavailable_metrics_and_failed_reindex(monkeypatch):
@@ -258,6 +302,9 @@ def test_embedding_provider_protocols(monkeypatch, provider):
 
 @pytest.mark.parametrize(("provider", "completion", "mode"), [
     ("openai", '{"order":[0]}', "rag-llm"), ("ollama", '{"order":[0]}', "rag-llm"),
+    ("openai", '  Đây là JSON:\n```json\n{"order":[0]}\n```\nXong!', "rag-llm"),
+    ("ollama", 'Kết quả {ghi chú}: {"order":[0], "extra":{"brace":"}"}} xong', "rag-llm"),
+    ("openai", '{"order":[false]}', "rag-mock"), ("ollama", '{"order":[0,0]}', "rag-mock"),
     ("openai", 'Sách giả giá 1 đồng', "rag-mock"), ("ollama", '{"order":[7]}', "rag-mock"),
 ])
 def test_llm_grounding(provider, completion, mode):
@@ -274,6 +321,79 @@ def test_llm_grounding(provider, completion, mode):
               "model": "test-model", "ollamaUrl": "http://ollama.test", "ollamaModel": "test-model"}).raise_for_status()
         result = ask(c, "Gợi ý Haibara tập 3")
         assert result["mode"] == mode and "130.000 đ" in result["answer"] and "Sách giả" not in result["answer"]
+
+
+@pytest.mark.parametrize(("summary", "accepted"), [
+    ("Mình gợi ý Bí mật Haibara tập 3 bản bìa cứng nhé! Bạn xem chi tiết bên dưới nhé.", True),
+    ("Bí mật Haibara có giá 130.000 đ.", True),
+    ("Bí mật Haibara có giá 999.000 đ.", False),
+    ("Bí mật Haibara có giá 1 VND.", False),
+    ("Bí mật Haibara còn 130 cuốn.", False),
+    ("Mình gợi ý Bạn học bí ẩn.", False),
+    ("Mình gợi ý Bí mật Haibara tập 8.", False),
+    ("Mình gợi ý Bí mật Haibara. Bạn tham khảo nhé. Bạn tham khảo nhé.", False),
+])
+def test_fenced_llm_summary_is_verified_before_rendering(summary, accepted):
+    def upstream(req):
+        completion = json.dumps({"order": [0], "summary": summary}, ensure_ascii=False)
+        content = f'Kết quả:\n```json\n  {completion}\n```\nNội dung bên ngoài 999.999 đ'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        client.post("/api/sync-product", json=BOOK).raise_for_status()
+        client.put(SETTINGS, headers=ADMIN, json={"apiUrl": "http://llm.test", "model": "m"}).raise_for_status()
+        result = ask(client, "Gợi ý Haibara tập 3")
+        assert result["mode"] == ("rag-llm" if accepted else "rag-mock")
+        assert (summary in result["answer"]) == accepted
+        assert "\n• Bí mật Haibara · Tập 3 · Bìa cứng · 130.000 đ · còn 5 cuốn" in result["answer"]
+        assert "999.999" not in result["answer"]
+
+
+def test_llm_orders_verbatim_facts_and_cannot_swap_prices_between_books():
+    captured = []
+
+    def upstream(req):
+        data = json.loads(json.loads(req.content)["messages"][1]["content"])
+        captured.append(data["facts"])
+        summary = data["introOptions"][0] if len(captured) == 1 else "Magic Kaito có giá 130.000 đ."
+        content = json.dumps({"order": [1, 0, 2], "summary": summary})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    with TestClient(create_app(httpx.MockTransport(upstream))) as client:
+        client.post("/api/sync-product/bulk", json=[BOOK, KID]).raise_for_status()
+        client.put(SETTINGS, headers=ADMIN, json={"apiUrl": "http://llm.test", "model": "m"}).raise_for_status()
+        question = "So sánh Haibara tập 3 bìa cứng với Kaito Kid"
+        result = ask(client, question)
+        first, second, comparison = captured[0]
+        assert "130.000 đ" in first and "200.000 đ" in second
+        assert result["mode"] == "rag-llm" and result["answer"].split("\n• ")[1:] == [second, first, comparison]
+        rejected = ask(client, question)
+        assert rejected["mode"] == "rag-mock" and rejected["answer"].split("\n• ")[1:] == captured[1]
+
+
+def test_greetings_do_not_swallow_product_questions(api):
+    api.post("/api/sync-product", json=BOOK).raise_for_status()
+    for question in ("Xin chào, bạn giúp được gì?", "Chào!", "Bạn có thể giúp mình những gì?", "Trợ giúp"):
+        result = ask(api, question)
+        assert "Nhà sách Conan" in result["answer"] and "tồn kho" in result["answer"]
+        assert result["recommendedProducts"] == result["actions"] == result["sources"] == []
+    assert ask(api, "Chào bạn, giá Haibara tập 3 bìa cứng?")["recommendedProducts"][0]["variantId"] == 11
+
+
+def test_status_is_safe_and_llm_outage_retains_catalog_facts(api):
+    path = "/api/rag/status"
+    status = api.get(path).json()
+    assert status == dict(status="ok", vectorBackend=api.get("/health").json()["vectorBackend"], indexedBooks=0,
+                          knowledgeDocs=0, llmProvider="openai", llmConfigured=False, rabbitmq="disabled", dbBackend="sqlite")
+    api.post("/api/sync-product", json=BOOK).raise_for_status()
+    api.post(DOCS, headers=ADMIN, json={"title": "Đổi trả", "body": "Tại quầy."}).raise_for_status()
+    api.put(SETTINGS, headers=ADMIN, json={"apiUrl": "http://llm.test", "model": "private",
+                                         "apiKey": "private-key", "systemNote": "private"}).raise_for_status()
+    response = api.get(path)
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == dict(status, indexedBooks=1, knowledgeDocs=1, llmConfigured=True)
+    answer = ask(api, "Giá Haibara tập 3 bìa cứng?")
+    assert answer["mode"] == "rag-mock" and "130.000 đ" in answer["answer"]
 
 
 def test_health_and_prometheus_exposition(api):

@@ -31,7 +31,8 @@ class Candidate:
         return dict(bookId=self.book.id, title=self.book.title, bookTitle=self.book.title,
                     variantId=self.variant.id if self.variant else None, format=self.edition, edition=self.edition,
                     volume=self.volume, price=self.price, available=self.available, availableStock=self.available,
-                    hasPromotion=self.promoted, confidenceScore=self.score)
+                    listPrice=self.variant.original_price if self.variant else self.book.minPrice,
+                    promoted=self.promoted, score=self.score, hasPromotion=self.promoted, confidenceScore=self.score)
 
 
 def score(query: Query, candidate: Candidate, similarity):

@@ -10,10 +10,42 @@ function searchable(value) {
   return value.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
 }
 
+const inStock = (book) => book.available > 0;
+const onSale = (book) => Boolean(book.promoted || book.salePercent > 0 || (book.price != null && book.listPrice > book.price));
+
+function byPrice(direction) {
+  return (a, b) => {
+    if (a.price == null || b.price == null) return Number(a.price == null) - Number(b.price == null);
+    return direction * (a.price - b.price);
+  };
+}
+
+const sortOrders = {
+  ascending: byPrice(1),
+  descending: byPrice(-1),
+  promotion: (a, b) => Number(onSale(b)) - Number(onSale(a)),
+  stock: (a, b) => Number(inStock(b)) - Number(inStock(a)),
+};
+
+function ShelfSkeleton() {
+  return (
+    <div role="status" aria-label="Đang tải kệ truyện" className="catalogue-grid shelf-skeleton">
+      {Array.from({ length: 8 }, (_, index) => (
+        <div key={index} className="skeleton-card" aria-hidden="true">
+          <div className="book-art--card" />
+          <div className="tile-content"><span /><span /><span /><span /></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange, genre = "", onGenreChange }) {
   const { data: books = [], error, loading, reload } = catalog;
   const [localGenre, setLocalGenre] = useState("");
   const [localQuery, setLocalQuery] = useState("");
+  const [sort, setSort] = useState("default");
+  const [stockOnly, setStockOnly] = useState(false);
   const activeGenre = onGenreChange ? genre : localGenre;
   const activeQuery = onQueryChange ? query : localQuery;
   const setGenre = onGenreChange ?? setLocalGenre;
@@ -24,15 +56,16 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
     [books],
   );
   const indexedBooks = useMemo(
-    () => books.map((book) => ({ book, text: searchable(`${book.title} ${book.author}`) })),
+    () => books.map((book) => ({ book, text: searchable(`${book.title} ${book.author} ${book.genre}`) })),
     [books],
   );
-  const filtered = useMemo(
-    () => indexedBooks
-      .filter(({ book, text }) => (!activeGenre || book.genre === activeGenre) && (!search || text.includes(search)))
-      .map(({ book }) => book),
-    [indexedBooks, activeGenre, search],
-  );
+  const filtered = useMemo(() => {
+    const matches = indexedBooks
+      .filter(({ book, text }) => (!activeGenre || book.genre === activeGenre)
+        && (!stockOnly || inStock(book)) && (!search || text.includes(search)))
+      .map(({ book }) => book);
+    return sort === "default" ? matches : matches.sort(sortOrders[sort]);
+  }, [indexedBooks, activeGenre, search, stockOnly, sort]);
   const featured = books[0];
 
   return (
@@ -55,6 +88,7 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
       <section className="catalogue" id="ke-truyen" tabIndex={-1} aria-labelledby="shelf-title">
         <div className="catalogue-heading">
           <h2 id="shelf-title">Kệ truyện</h2>
+          {!!books.length && <span className="result-count" aria-live="polite">{filtered.length} bộ truyện</span>}
         </div>
         {!!books.length && <div className="catalogue-toolbar">
           <div className="filters" role="group" aria-label="Lọc theo thể loại">
@@ -64,14 +98,26 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
               </button>
             ))}
           </div>
-          <span className="result-count">{filtered.length} bộ truyện</span>
+          <div className="catalogue-options">
+            <button className="stock-filter" aria-pressed={stockOnly} onClick={() => setStockOnly(!stockOnly)}>
+              <span aria-hidden="true">{stockOnly && <Icon name="check" size={13} />}</span>
+              Chỉ hiện còn hàng
+            </button>
+            <select aria-label="Sắp xếp" value={sort} onChange={(event) => setSort(event.target.value)}>
+              <option value="default">Mặc định</option>
+              <option value="ascending">Giá thấp → cao</option>
+              <option value="descending">Giá cao → thấp</option>
+              <option value="promotion">Đang khuyến mãi</option>
+              <option value="stock">Sẵn hàng</option>
+            </select>
+          </div>
         </div>}
         {error && <p role="alert" className="alert">{error.message}{" "}<button onClick={reload}>Tải lại</button></p>}
-        {loading && !books.length && <p role="status" className="loading-state">Đang tải kệ truyện…</p>}
+        {loading && !books.length && <ShelfSkeleton />}
         {!loading && !error && !filtered.length && <div className="empty-state panel">
           <span className="surface-icon"><Icon name="search" size={25} /></span>
-          <p>Không tìm thấy bộ truyện.</p>
-          {(activeQuery || activeGenre) && <button onClick={() => { setQuery(""); setGenre(""); }}>Xóa bộ lọc</button>}
+          <p>{books.length ? "Không tìm thấy bộ truyện." : "Kệ truyện đang được cập nhật."}</p>
+          {(activeQuery || activeGenre || stockOnly) && <button onClick={() => { setQuery(""); setGenre(""); setStockOnly(false); }}>Xóa bộ lọc</button>}
         </div>}
         {!!filtered.length && <div className="catalogue-grid">
           {filtered.map((book) => (
@@ -95,7 +141,7 @@ export function Storefront({ catalog, onOpen, onShelf, query = "", onQueryChange
                   )}
                   <span className="tile-arrow"><Icon name="arrow" size={17} /></span>
                 </span>
-                {book.price != null && !book.available && <small className="stock-label">Tạm hết hàng</small>}
+                {book.price != null && !inStock(book) && <small className="stock-label">Tạm hết hàng</small>}
               </span>
             </button>
           ))}

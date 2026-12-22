@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { api, money, status } from "./api";
 import Icon from "./Icon";
+import { ListState } from "./PortalShell";
 import { useResource } from "./useResource";
 
 export function ReconciliationPanel({ isAdmin = false }) {
@@ -37,7 +38,7 @@ export function ReconciliationPanel({ isAdmin = false }) {
       {rec.error && <p role="alert" className="alert">{rec.error.message}</p>}
       {error && <p role="alert" className="alert">{error}</p>}
       {msg && <p role="status" className="notice">{msg}</p>}
-      {!list.length ? <p>Chưa có giao dịch thanh toán nào.</p> : (
+      {!list.length ? <ListState resource={rec}>Chưa có giao dịch thanh toán nào.</ListState> : (
         <div className="portal-table-wrap">
           <table className="portal-table">
             <thead>
@@ -129,7 +130,7 @@ export function ReturnsPanel() {
       {returns.error && <p role="alert" className="alert">{returns.error.message}</p>}
       {error && <p role="alert" className="alert">{error}</p>}
       {msg && <p role="status" className="notice">{msg}</p>}
-      {!list.length ? <p>Chưa có yêu cầu hoàn trả nào.</p> : (
+      {!list.length ? <ListState resource={returns}>Chưa có yêu cầu hoàn trả nào.</ListState> : (
         <div className="portal-table-wrap">
           <table className="portal-table">
             <thead>

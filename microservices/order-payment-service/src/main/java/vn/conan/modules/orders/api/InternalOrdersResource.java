@@ -53,9 +53,11 @@ public class InternalOrdersResource {
         || p.getStatus() == PaymentStatus.REFUND_PENDING).count() + transactions.count("orderId is null");
     var bestsellers = top.values().stream().sorted(Comparator.comparingLong(TopBook::unitsSold).reversed()
         .thenComparing(TopBook::title)).limit(10).toList();
+    var byStatus = new LinkedHashMap<String, Long>();
+    for (var status : OrderStatus.values()) byStatus.put(status.name(), counts.getOrDefault(status, 0L));
     return new OrderBusinessMetricsResponse(all.size(), counts.getOrDefault(OrderStatus.CONFIRMED, 0L),
         counts.getOrDefault(OrderStatus.PENDING, 0L), counts.getOrDefault(OrderStatus.CANCELLED, 0L),
         counts.getOrDefault(OrderStatus.COMPLETED, 0L), revenue, todayRevenue, outstanding,
-        returns.count("status", ReturnStatus.PENDING), bestsellers);
+        returns.count("status", ReturnStatus.PENDING), bestsellers, byStatus);
   }
 }

@@ -1,5 +1,6 @@
 import hmac
 import os
+import re
 from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import uuid4
@@ -13,10 +14,20 @@ from integrations import Services, business_answer
 from messaging.rabbitmq_consumer import RabbitConsumer
 from models import Book, Document, Question, SettingsUpdate
 from observability import CONTENT_TYPE, Metrics
+from rag.generator import llm_configured
 from rag.pipeline import run
 from rag.query_parser import fold
 from rag.vector_store import VectorStore
 from storage.repository import Repository
+
+
+def is_greeting(question):
+    text = " ".join(re.findall(r"\w+", fold(question)))
+    greeting = r"(?:(?:xin )?chao|hi|hello|alo)(?: ban| conan| tro ly)?"
+    help_query = (r"(?:(?:ban|conan|tro ly) )?(?:co the )?(?:giup|ho tro|lam)"
+                  r"(?: minh| toi)?(?: duoc)?(?: nhung)? gi")
+    return bool(re.fullmatch(rf"{greeting}|(?:{greeting} )?{help_query}|tro giup|huong dan su dung|help", text))
+
 
 def trusted(request):
     token = request.headers.get("X-Internal-Auth", "").encode()
@@ -102,14 +113,26 @@ def create_app(transport=None):
     def exposition():
         return Response(metrics.render(), headers={"Content-Type": CONTENT_TYPE})
 
+    @app.get("/api/rag/status")
+    def rag_status(response: Response):
+        config = state.repo.settings()
+        response.headers["Cache-Control"] = "no-store"
+        with state.store.lock:
+            return dict(status="ok" if config["enabled"] else "disabled",
+                        vectorBackend="chroma" if state.store.client is not None else "memory",
+                        indexedBooks=len(state.store.catalog), knowledgeDocs=len(state.store.knowledge.data),
+                        llmProvider=config["provider"], llmConfigured=llm_configured(config),
+                        rabbitmq=state.rabbit.status, dbBackend=state.repo.backend)
+
     def reply(payload, history):
         settings = state.repo.settings()
         if not settings["enabled"]:
             return dict(answer="Trợ lý AI đang tạm bảo trì.", sources=[], mode="rag-mock", actions=[],
                         recommendedProducts=[], confidenceScore=0.0)
-        if fold(payload.question).strip(" !?.") in {"xin chao", "chao ban", "xin chao, ban giup duoc gi"}:
-            return dict(answer="Chào bạn! Mình có thể tìm truyện theo nhân vật, so sánh các tập, "
-                        "tra giá, kiểm tra tồn kho hoặc tìm chính sách của Nhà sách Conan.",
+        if is_greeting(payload.question):
+            return dict(answer="Chào bạn! Mình là trợ lý AI của Nhà sách Conan. Mình có thể tìm truyện theo "
+                        "nhân vật hoặc ngân sách, so sánh các tập, tra giá, kiểm tra tồn kho và khuyến mãi, "
+                        "hoặc tra chính sách giao hàng, đổi trả.\nBạn thử hỏi “Có tập nào về Haibara dưới 150k?” nhé!",
                         sources=[], mode="rag-mock", actions=[], recommendedProducts=[], confidenceScore=1.0)
         return run(state.store, payload, settings, state.http, metrics, history)
 

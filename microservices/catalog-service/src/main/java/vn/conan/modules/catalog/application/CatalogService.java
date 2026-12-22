@@ -10,6 +10,7 @@ import vn.conan.modules.catalog.api.BookDetailResponse;
 import vn.conan.modules.catalog.api.BookSummaryResponse;
 import vn.conan.modules.catalog.api.StockResponse;
 import vn.conan.modules.catalog.domain.PriceQuote;
+import vn.conan.modules.catalog.domain.PricingPolicy;
 import vn.conan.modules.catalog.domain.SkuEntity;
 import vn.conan.modules.catalog.domain.StockLogType;
 
@@ -50,7 +51,7 @@ public interface CatalogService {
 
   void stockChanged(List<Integer> bookIds);
 
-  void promotionsChanged();
+  void promotionsChanged(PricingPolicy.CampaignSnapshot campaign);
 
   void evictCache();
 }

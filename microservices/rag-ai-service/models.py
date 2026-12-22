@@ -43,8 +43,9 @@ class Variant(BaseModel):
     format: str = Field(default="", validation_alias=AliasChoices("format", "edition"), max_length=180)
     volume: PositiveInt | None = None
     price: Nonnegative
+    listPrice: Nonnegative | None = None
     effectivePrice: Nonnegative | None = None
-    available: Nonnegative | None = None
+    available: Nonnegative | None = Field(default=None, validation_alias=AliasChoices("available", "availableStock"))
     stock: Nonnegative | None = Field(default=None, validation_alias=AliasChoices("stock", "on_hand"))
     reserved: Nonnegative = Field(default=0, validation_alias=AliasChoices("reserved", "held"))
     salePercent: float | None = None
@@ -57,6 +58,11 @@ class Variant(BaseModel):
         return self.price if self.effectivePrice is None else self.effectivePrice
 
     @property
+    def original_price(self):
+        # Catalog events use price/effectivePrice. Direct card sync can use listPrice/price.
+        return self.price if self.listPrice is None else self.listPrice
+
+    @property
     def remaining(self):
         if self.available is not None:
             return self.available
@@ -64,7 +70,8 @@ class Variant(BaseModel):
 
     @property
     def promoted(self):
-        return bool(self.promotion or self.promotionName or self.salePercent or self.discountAmount or self.cost < self.price)
+        return bool(self.promotion or self.promotionName or self.salePercent or self.discountAmount
+                    or self.cost < self.original_price)
 
 
 class Book(BaseModel):

@@ -47,6 +47,7 @@ function OperationsOverview({ orders, catalog }) {
     <section className="portal-section portal-overview" aria-label="Tổng quan vận hành">
       <LoadError resource={orders} />
       <LoadError resource={catalog} />
+      {(orders.loading || catalog.loading) && <p className="loading-state" role="status">Đang tải số liệu vận hành…</p>}
       <PortalKpis
         label="Chỉ số vận hành"
         items={[
@@ -115,9 +116,11 @@ function OrderManagement({ orders, orderFilter, onFilterChange }) {
       )}
       <LoadError resource={orders} />
       {!orders.loading && !orders.error && filteredOrders.length === 0 && (
-        <p className="panel">
-          {orderList.length ? "Không có đơn hàng nào khớp bộ lọc trạng thái." : "Chưa có đơn hàng."}
-        </p>
+        <div className="panel empty-state">
+          <span className="surface-icon"><Icon name="box" size={24} /></span>
+          <p>{orderList.length ? "Không có đơn hàng nào khớp bộ lọc trạng thái." : "Chưa có đơn hàng."}</p>
+          {!!orderList.length && <button onClick={() => onFilterChange("ALL")}>Xem tất cả đơn hàng</button>}
+        </div>
       )}
       <div className="portal-order-list" style={{ marginTop: 14 }}>
         {filteredOrders.map((order) => (

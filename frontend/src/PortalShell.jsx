@@ -8,6 +8,12 @@ export const portalRoleLabels = {
   customer: "Khách hàng",
 };
 
+export function ListState({ resource, children }) {
+  if (resource.loading) return <p className="loading-state" role="status">Đang tải dữ liệu…</p>;
+  if (resource.error) return null;
+  return <p className="empty-hint">{children}</p>;
+}
+
 export function PortalKpis({ label, items }) {
   return (
     <div className="portal-kpi-grid" role="group" aria-label={label}>
@@ -97,7 +103,7 @@ function PortalLogin({ theme, brandTitle, brandSubtitle, user, allowedRoles, onA
   }
 
   return (
-    <main className={`portal-login-screen portal-login-screen--${theme}`}>
+    <main id="main-content" tabIndex={-1} className={`portal-login-screen portal-login-screen--${theme}`}>
       <section className="portal-login-card panel" aria-label={brandTitle}>
         <PortalBrand theme={theme} title={brandTitle} subtitle={brandSubtitle} login />
         {deniedUser && <p className="alert portal-login-alert" role="alert">{accessDenied(deniedUser)}</p>}
@@ -257,7 +263,7 @@ function PortalWorkspace({
             <button type="button" className="portal-logout-btn" onClick={onLogout}>Đăng xuất</button>
           </div>
         </header>
-        <main ref={main} className="portal-main" tabIndex={-1}>{children}</main>
+        <main id="main-content" ref={main} className="portal-main" tabIndex={-1}>{children}</main>
         <footer className="portal-footer">
           <span>© Nhà sách Conan · {brandTitle}</span>
           <span><span className={`role-badge role-badge--${user.role}`}>{roleLabel}</span> · Hệ thống quản trị v2.0</span>
@@ -273,7 +279,7 @@ export default function PortalShell({
 }) {
   if (user === undefined) {
     return (
-      <main className={`portal-login-screen portal-login-screen--${theme}`}>
+      <main id="main-content" tabIndex={-1} className={`portal-login-screen portal-login-screen--${theme}`}>
         <section className="portal-login-card panel">
           <PortalBrand theme={theme} title={brandTitle} subtitle={brandSubtitle} login />
           <p className="loading-state" role="status">Đang kiểm tra phiên đăng nhập…</p>

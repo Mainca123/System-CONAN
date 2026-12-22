@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api, money, status } from "./api";
 import { useResource } from "./useResource";
 import Icon from "./Icon";
+import { useToast } from "./Toast";
 
 const payments = {
   COD: "Thanh toán khi nhận hàng (COD)",
@@ -69,11 +70,58 @@ function PaymentQrImage({ src, amount, transferCode }) {
   );
 }
 
-export function PaymentQrCard({ order, amount: customAmount, transferCode: customCode, title = "Thanh toán qua mã QR" }) {
-  const [copied, setCopied] = useState("");
+function useCopyCode(value, message) {
+  const notify = useToast();
+  const [feedback, setFeedback] = useState("");
   const codeRef = useRef(null);
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const selection = window.getSelection();
+      if (!codeRef.current || !selection) {
+        setFeedback("Hãy chọn và sao chép nội dung thủ công.");
+        return;
+      }
+      selection.selectAllChildren(codeRef.current);
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch {
+        // Keep the selection for manual copying.
+      }
+      if (!copied) {
+        setFeedback("Nội dung đã được chọn. Hãy sao chép thủ công.");
+        return;
+      }
+      selection.removeAllRanges();
+    }
+    setFeedback(message);
+    notify(message, { announcedInline: true });
+  }
+
+  return { codeRef, copyCode, feedback };
+}
+
+function OrderCode({ order }) {
+  const code = order.orderCode || order.id;
+  const { codeRef, copyCode, feedback } = useCopyCode(code, "Đã sao chép mã đơn.");
+  return (
+    <>
+      <div className="order-code">
+        <small className="order-id">Mã đơn {!order.orderCode && "#"}<span ref={codeRef}>{code}</span></small>
+        <button type="button" className="text-button" onClick={copyCode}>Sao chép mã đơn</button>
+      </div>
+      {feedback && <small role="status">{feedback}</small>}
+    </>
+  );
+}
+
+export function PaymentQrCard({ order, amount: customAmount, transferCode: customCode, title = "Thanh toán qua mã QR" }) {
   const amount = order ? order.total : customAmount;
   const transferCode = customCode || order?.orderCode || `CONAN-${order.id.slice(0, 8).toUpperCase()}`;
+  const { codeRef, copyCode, feedback } = useCopyCode(transferCode, "Đã sao chép nội dung chuyển khoản.");
   const received = order?.receivedAmount ?? 0;
   const expiredDeadline = order?.paymentDeadline && new Date(order.paymentDeadline).getTime() <= Date.now();
   const canPay = Number.isSafeInteger(amount) && amount > 0
@@ -84,29 +132,6 @@ export function PaymentQrCard({ order, amount: customAmount, transferCode: custo
     ));
   const { bank, bankId, number, name } = transferAccount;
   const src = `https://img.vietqr.io/image/${bankId}-${number}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferCode)}&accountName=${encodeURIComponent(name)}`;
-
-  async function copyCode() {
-    try {
-      await navigator.clipboard.writeText(transferCode);
-      setCopied("Đã sao chép nội dung chuyển khoản.");
-    } catch {
-      const selection = window.getSelection();
-      if (!codeRef.current || !selection) return;
-      const range = document.createRange();
-      range.selectNodeContents(codeRef.current);
-      selection.removeAllRanges();
-      selection.addRange(range);
-
-      let copiedCode = false;
-      try {
-        copiedCode = document.execCommand("copy");
-      } catch {
-        // Keep the text selected so it can be copied manually.
-      }
-      if (copiedCode) selection.removeAllRanges();
-      setCopied(copiedCode ? "Đã sao chép nội dung chuyển khoản." : "Nội dung đã được chọn. Hãy sao chép thủ công.");
-    }
-  }
 
   return (
     <section className="payment-qr-card" aria-labelledby="payment-qr-title">
@@ -122,7 +147,7 @@ export function PaymentQrCard({ order, amount: customAmount, transferCode: custo
         </dl>
         {canPay && <>
           <button type="button" onClick={copyCode}>Sao chép nội dung</button>
-          <p className="payment-qr-feedback" role="status">{copied}</p>
+          <p className="payment-qr-feedback" role="status">{feedback}</p>
         </>}
       </div>
     </section>
@@ -256,20 +281,21 @@ export default function Orders({ id, initialOrder, onList, onOpen, onShop }) {
       {confirmNotice && <p role="status" className="success-note"><Icon name="check" size={18} /> {confirmNotice}</p>}
       {confirmError && <p role="alert" className="alert">{confirmError}</p>}
       {error && <p role="alert" className="alert">
-        {error.status === 404 ? "Không tìm thấy đơn hàng này." : error.message}{" "}
+        {id && [403, 404].includes(error.status) ? "Không tìm thấy đơn hàng này." : error.message}{" "}
         <button onClick={reload}>Thử lại</button>
       </p>}
       {loading && !data && !order && <p role="status" className="loading-state">Đang tải đơn hàng…</p>}
-      {!id && data?.length === 0 && <div className="panel empty-state">
+      {!id && !error && !loading && data?.length === 0 && <div className="panel empty-state">
         <span className="surface-icon"><Icon name="box" size={28} /></span>
         <h2>Bạn chưa có đơn hàng</h2>
+        <p>Sau khi đặt truyện, bạn có thể theo dõi giao hàng tại đây.</p>
         <button className="primary" onClick={onShop}>Khám phá kệ truyện <Icon name="arrow" size={18} /></button>
       </div>}
       {rows.map((order) => (
         <article className="panel order-card" key={order.id}>
           <div className="heading order-card-head">
             <div>
-              <small className="order-id">Mã đơn {order.orderCode ? order.orderCode : `#${order.id}`}</small>
+              <OrderCode order={order} />
               {order.created && <time dateTime={order.created}>{orderDate.format(new Date(order.created))}</time>}
             </div>
             <h3 className="order-status" data-status={order.status}><span aria-hidden="true" />{status[order.status] ?? order.status}</h3>

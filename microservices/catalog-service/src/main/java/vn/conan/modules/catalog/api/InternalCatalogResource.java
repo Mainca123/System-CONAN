@@ -40,7 +40,7 @@ public class InternalCatalogResource {
   }
 
   public static CatalogBook toBook(BookDetailResponse book) {
-    var variants = book.variants().stream().map(v -> new CatalogBook.Variant(v.id(), v.edition(),
+    var variants = book.variants().stream().map(v -> new CatalogBook.Variant(v.id(), v.volume(), v.edition(),
         v.listPrice(), v.price(), v.salePercent(), v.listPrice() - v.price(),
         v.promotion() == null ? null : v.promotion().name(), v.onHand(), v.held(), v.available())).toList();
     var prices = variants.stream().mapToInt(CatalogBook.Variant::price).summaryStatistics();

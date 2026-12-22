@@ -23,6 +23,34 @@ const paymentOptions = [
 ];
 const outOfStock = "Một số tập không đủ hàng. Hãy cập nhật tồn kho, giảm số lượng hoặc xóa tập đã hết rồi thử lại.";
 
+const checkoutSteps = [
+  ["cart-items", "Giỏ hàng"],
+  ["shipping", "Giao hàng & Voucher"],
+  ["payment", "Thanh toán"],
+];
+
+function CheckoutSteps({ current, signedIn }) {
+  return (
+    <ol className="checkout-steps" aria-label="Các bước đặt hàng">
+      {checkoutSteps.map(([id, title], index) => {
+        const label = <><span>{index + 1}</span>{title}</>;
+        return (
+          <li key={id} aria-current={current === index ? "step" : undefined}>
+            {index === 2 && !signedIn ? <span>{label}</span> : (
+              <a href={`#${id}`} onClick={(event) => {
+                event.preventDefault();
+                const section = document.getElementById(id);
+                section.focus({ preventScroll: true });
+                section.scrollIntoView({ block: "start" });
+              }}>{label}</a>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function toHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -65,6 +93,7 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
   const [draft, setDraft] = useState(null);
   const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
   const [stockRevision, setStockRevision] = useState(0);
   const [voucherInput, setVoucherInput] = useState("");
   const [voucherPreview, setVoucherPreview] = useState(null);
@@ -229,6 +258,7 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
   return (
     <section className="cart-page">
       <div className="page-heading"><h1>Giỏ hàng</h1></div>
+      {!!items.length && <CheckoutSteps current={user ? step : 0} signedIn={!!user} />}
       {!items.length ? (
         <div className="panel empty-state">
           <span className="surface-icon"><Icon name="bag" size={26} /></span>
@@ -237,7 +267,7 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
         </div>
       ) : (
         <div className="checkout-layout">
-          <section className="panel cart-items" aria-label="Sản phẩm trong giỏ">
+          <section id="cart-items" tabIndex={-1} onFocus={() => setStep(0)} className="panel cart-items" aria-label="Sản phẩm trong giỏ">
             <h2>Sản phẩm</h2>
             {lines.map(({ item, book, max, price }) => (
               <div className="cart-line" key={item.sku}>
@@ -274,7 +304,9 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
               <span>Tạm tính</span><strong>{money(total)}</strong>
             </div>
           </section>
-          <form className="panel checkout-form" onSubmit={checkout} aria-busy={busy}>
+          <form className="panel checkout-form" id="shipping" tabIndex={-1}
+            onFocus={(event) => setStep(event.target.closest("#payment, .checkout-submit") ? 2 : 1)}
+            onSubmit={checkout} aria-busy={busy}>
             <h2 className="section-title"><Icon name="location" size={25} /> Giao hàng</h2>
             {error && <p role="alert" className="alert">{error}</p>}
             <fieldset disabled={busy || user === undefined}>
@@ -326,7 +358,7 @@ export default function Cart({ active, items, books, setItems, user, signIn, onC
                       </p>
                     )}
                   </fieldset>
-                  <fieldset className="payment-options">
+                  <fieldset className="payment-options" id="payment" tabIndex={-1}>
                     <legend>Thanh toán</legend>
                     {paymentOptions.map(({ value, label, help }) => (
                       <label key={value} className="payment-option">

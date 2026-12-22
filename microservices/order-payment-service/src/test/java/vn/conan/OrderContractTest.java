@@ -49,6 +49,9 @@ class OrderContractTest {
 
   @Test
   void exposesOperationalEndpoints() {
+    given().get("/q/health/ready").then().statusCode(200)
+        .body("checks.find { it.name == 'order-payment-service' }.data.rabbitmq", equalTo("disabled"));
+    given().get("/q/health/live").then().statusCode(200).body("status", equalTo("UP"));
     given().get("/q/health").then().statusCode(200).body("status", equalTo("UP"));
     given().get("/q/metrics").then().statusCode(200).body(containsString("jvm_"));
     given().get("/q/swagger-ui/").then().statusCode(200).body(containsString("SwaggerUIBundle"));
@@ -95,8 +98,10 @@ class OrderContractTest {
     user("customer").header("Idempotency-Key",key).body(body).post("/api/orders").then().statusCode(409);
 
     var bank = Map.of("id","bank-transfer-1","transferAmount",71000,"content","PAY " + code);
-    given().contentType("application/json").body(bank).post("/api/payments/webhook/sepay").then().statusCode(401);
-    webhook(bank).statusCode(200).body("outcome",equalTo("UNDERPAID"));
+    given().contentType("application/json").body(bank).header("X-Request-Id", "payment-test")
+        .post("/api/payments/webhook/sepay").then().statusCode(401).header("Cache-Control", "no-store")
+        .header("X-Request-Id", "payment-test").body("requestId", equalTo("payment-test"));
+    webhook(bank).statusCode(200).header("Cache-Control", "no-store").body("outcome",equalTo("UNDERPAID"));
     webhook(bank).statusCode(200).body("outcome",equalTo("DUPLICATE"));
     user("admin").body(Map.of("action","ACCEPT")).post("/api/payments/admin/" + id + "/reconcile")
         .then().statusCode(200);
@@ -105,6 +110,7 @@ class OrderContractTest {
 
     for (String state : List.of("SHIPPED","DELIVERED")) {
       user("admin").body(Map.of("status",state)).patch("/api/orders/admin/" + id).then().statusCode(204);
+      metrics().body("ordersByStatus." + state, greaterThanOrEqualTo(1));
     }
     user("customer").post("/api/orders/" + id + "/confirm-received").then().statusCode(200)
         .body("status",equalTo("COMPLETED"));
