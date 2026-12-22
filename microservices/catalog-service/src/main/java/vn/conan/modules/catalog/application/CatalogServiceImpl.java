@@ -2,12 +2,18 @@ package vn.conan.modules.catalog.application;
 
 import static vn.conan.common.domain.Validation.required;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.quarkus.panache.common.Sort;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -17,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import vn.conan.common.domain.BusinessException;
 import vn.conan.modules.catalog.api.BookDetailResponse;
 import vn.conan.modules.catalog.api.BookRequest;
@@ -46,7 +53,10 @@ public class CatalogServiceImpl implements CatalogService {
   @Inject CatalogEvents events;
 
   private static final String ALL_BOOKS_KEY = "all";
+  private static final Pattern IMAGE_DATA_URL =
+      Pattern.compile("^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$");
 
+  private final ObjectReader previewReader;
   private final CatalogRepository books;
   private final SkuRepository inventory;
   private final StockLogRepository stockLogs;
@@ -71,7 +81,9 @@ public class CatalogServiceImpl implements CatalogService {
       PromotionCampaignRepository campaigns,
       PromotionUsageRepository promotionUsages,
       CatalogMapper mapper,
-      PromotionMapper promotionMapper) {
+      PromotionMapper promotionMapper,
+      ObjectMapper json) {
+    this.previewReader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     this.books = books;
     this.inventory = inventory;
     this.stockLogs = stockLogs;
@@ -361,11 +373,40 @@ public class CatalogServiceImpl implements CatalogService {
     return new PricingPolicy.BookScope(book.getId(), book.getGenre(), book.getAuthor());
   }
 
-  private static BookRequest validate(BookRequest book) {
+  private BookRequest validate(BookRequest book) {
     if (book == null) throw new BusinessException(400, "Vui lòng nhập thông tin bộ truyện");
     return new BookRequest(
         required(book.title(), 150), required(book.author(), 100),
-        required(book.genre(), 80), required(book.description(), 4000));
+        required(book.genre(), 80), required(book.description(), 4000),
+        validateCoverUrl(book.coverUrl()), validatePreviewJson(book.previewJson()));
+  }
+
+  private static String validateCoverUrl(String value) {
+    if (value == null || value.isBlank()) return null;
+    String cover = value.strip();
+    if (IMAGE_DATA_URL.matcher(cover).matches()) return cover;
+    try {
+      URI uri = new URI(cover);
+      if (cover.startsWith("/") && !cover.startsWith("//")) return cover;
+      if (uri.getHost() != null
+          && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+        return cover;
+      }
+    } catch (URISyntaxException invalid) {
+      // Malformed URIs and unsupported schemes share the same validation message.
+    }
+    throw new BusinessException(400, "Ảnh bìa không hợp lệ. Vui lòng dùng liên kết HTTPS hoặc ảnh PNG/JPG/WebP.");
+  }
+
+  private String validatePreviewJson(String value) {
+    if (value == null || value.isBlank()) return null;
+    String preview = value.strip();
+    try {
+      if (previewReader.readTree(preview).isObject()) return preview;
+    } catch (JsonProcessingException invalid) {
+      // Reject malformed JSON as well as non-object values.
+    }
+    throw new BusinessException(400, "Nội dung xem trước phải là một đối tượng JSON hợp lệ.");
   }
 
   private static BusinessException notFound() {

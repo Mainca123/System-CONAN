@@ -119,6 +119,30 @@ function MangaPanel({ panel, palette, index }) {
   );
 }
 
+function MangaPage({ page }) {
+  const [failed, setFailed] = useState(false);
+  if (page.imageUrl && !failed) {
+    return (
+      <figure className="manga-scan">
+        <img src={page.imageUrl} alt={`Trang ${page.pageNumber}`} decoding="async" onError={() => setFailed(true)} />
+        {(page.caption || page.dialogue) && (
+          <figcaption>
+            {page.caption && <p>{page.caption}</p>}
+            {page.dialogue && <p>“{page.dialogue}”</p>}
+          </figcaption>
+        )}
+      </figure>
+    );
+  }
+  return (
+    <div className={`manga-grid manga-grid--${page.layout}`}>
+      {page.panels.map((panel, idx) => (
+        <MangaPanel key={idx} panel={panel} palette={page.palette} index={idx} />
+      ))}
+    </div>
+  );
+}
+
 function PageContent({ book, page, selectedVariant, onBuyNow }) {
   if (!page) return null;
 
@@ -149,11 +173,7 @@ function PageContent({ book, page, selectedVariant, onBuyNow }) {
   return (
     <>
       <div className="book-running-header">{page.runningHeader}</div>
-      <div className={`manga-grid manga-grid--${page.layout || "split-top"}`}>
-        {(page.panels || []).map((panel, idx) => (
-          <MangaPanel key={idx} panel={panel} palette={page.palette} index={idx} />
-        ))}
-      </div>
+      <MangaPage key={page.imageUrl || page.pageNumber} page={page} />
       {page.isEnding && (
         <div className="book-preview-cta">
           <p>Bạn vừa đọc hết 5 trang mở đầu.</p>
@@ -178,6 +198,7 @@ function PageContent({ book, page, selectedVariant, onBuyNow }) {
 
 export default function BookPreviewModal({ book, selectedVariant, onClose, onBuyNow }) {
   const dialogRef = useRef(null);
+  const spreadRef = useRef(null);
   const timerRef = useRef(null);
   const spreads = useMemo(() => getBookPreviewPages(book, selectedVariant), [book, selectedVariant]);
   const [index, setIndex] = useState(0);
@@ -187,6 +208,11 @@ export default function BookPreviewModal({ book, selectedVariant, onClose, onBuy
   const activeIndex = turn ? turn.to : index;
   const canPrev = !turn && index > 0;
   const canNext = !turn && index < totalSpreads - 1;
+
+  useEffect(() => {
+    // On narrow screens the two pages are stacked in a scrollable spread.
+    spreadRef.current.scrollTop = 0;
+  }, [index]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -282,7 +308,7 @@ export default function BookPreviewModal({ book, selectedVariant, onClose, onBuy
 
       <div className="book-stage">
         <div className="book-hardcover">
-          <div className="book-spread">
+          <div className="book-spread" ref={spreadRef}>
             <section
               className={`book-page book-page--left${canPrev ? " book-page--clickable" : ""}`}
               aria-label="Trang trái"

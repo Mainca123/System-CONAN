@@ -1,18 +1,37 @@
+import { themeFor } from "./bookThemes";
+
 function normalizeTitle(title) {
   return String(title || "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-const GENRE_THEMES = {
-  "trinh thám": { scene: "mystery", palette: ["#1f2440", "#3a436e", "#f4d38a"] },
-  "kỳ ảo": { scene: "fantasy", palette: ["#241f4b", "#54489c", "#f3cf8a"] },
-  "đời thường": { scene: "slice", palette: ["#2c3e50", "#5d82a3", "#f6d6a6"] },
-  "thể thao": { scene: "sports", palette: ["#1b3147", "#2b6ca3", "#ffd166"] },
-  "phiêu lưu": { scene: "adventure", palette: ["#163a47", "#247ba0", "#ffe08a"] },
-};
+function previewText(value) {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
 
-function themeFor(book) {
-  const key = normalizeTitle(book?.genre);
-  return GENRE_THEMES[key] || { scene: "fantasy", palette: ["#252042", "#4f448f", "#f2cf88"] };
+function cleanPreview(value) {
+  const pages = Array.isArray(value?.pages) ? value.pages.slice(0, 5).map((page) => ({
+    caption: previewText(page?.caption),
+    dialogue: previewText(page?.dialogue),
+    imageUrl: previewText(page?.imageUrl),
+  })) : [];
+  // Keep gaps so an edit to page 5 never moves it to page 1.
+  while (pages.length && !Object.values(pages.at(-1)).some(Boolean)) pages.pop();
+  return { chapter: previewText(value?.chapter), quote: previewText(value?.quote), pages };
+}
+
+export function parsePreview(json) {
+  try {
+    return cleanPreview(JSON.parse(json || "null"));
+  } catch {
+    return { pages: [] };
+  }
+}
+
+export function serializePreview(value) {
+  const { chapter, quote, pages } = cleanPreview(value);
+  return chapter || quote || pages.length
+    ? JSON.stringify({ chapter, quote, pages: pages.length ? pages : undefined })
+    : null;
 }
 
 /**
@@ -307,7 +326,9 @@ function buildDynamicManga(book) {
 
 export function getBookPreviewPages(book, selectedVariant) {
   const key = normalizeTitle(book?.title);
-  const script = MANGA_SCRIPTS[key] || buildDynamicManga(book);
+  const custom = parsePreview(book?.previewJson);
+  const fallback = Object.hasOwn(MANGA_SCRIPTS, key) ? MANGA_SCRIPTS[key] : buildDynamicManga(book);
+  const chapter = custom.chapter || fallback.chapter;
   const theme = themeFor(book);
   const title = book?.title || "Bộ truyện";
   const author = book?.author || "Tác giả";
@@ -316,7 +337,22 @@ export function getBookPreviewPages(book, selectedVariant) {
     ? `Tập ${selectedVariant.volume} · ${selectedVariant.edition}`
     : "Tập 1 · Bìa mềm";
 
-  const p = script.pages;
+  function page(number) {
+    const base = fallback.pages[number - 1];
+    const { caption, dialogue, imageUrl } = custom.pages[number - 1] || {};
+    const hasText = caption || dialogue;
+    return {
+      pageNumber: number,
+      runningHeader: number % 2 ? chapter : title,
+      palette: theme.palette,
+      layout: hasText ? "custom" : base.layout,
+      panels: hasText ? [{ scene: base.panels[0].scene, caption, speech: dialogue }] : base.panels,
+      imageUrl,
+      caption,
+      dialogue,
+      isEnding: number === 5,
+    };
+  }
 
   return [
     {
@@ -329,55 +365,24 @@ export function getBookPreviewPages(book, selectedVariant) {
         eyebrow: genre,
         heading: title,
         author,
-        chapter: script.chapter,
-        quote: script.quote,
+        chapter,
+        quote: custom.quote || fallback.quote,
         meta: [variantLabel, "Đọc thử 5 trang truyện tranh đầu tiên"],
         palette: theme.palette,
       },
-      right: {
-        pageNumber: 1,
-        runningHeader: script.chapter,
-        layout: p[0].layout,
-        panels: p[0].panels,
-        palette: theme.palette,
-      },
+      right: page(1),
     },
     {
       spreadNum: 2,
       rangeLabel: "Trang 2 – 3",
-      left: {
-        pageNumber: 2,
-        runningHeader: title,
-        layout: p[1].layout,
-        panels: p[1].panels,
-        palette: theme.palette,
-      },
-      right: {
-        pageNumber: 3,
-        runningHeader: script.chapter,
-        layout: p[2].layout,
-        panels: p[2].panels,
-        palette: theme.palette,
-      },
+      left: page(2),
+      right: page(3),
     },
     {
       spreadNum: 3,
       rangeLabel: "Trang 4 – 5",
-      left: {
-        pageNumber: 4,
-        runningHeader: title,
-        layout: p[3].layout,
-        panels: p[3].panels,
-        palette: theme.palette,
-      },
-      right: {
-        pageNumber: 5,
-        runningHeader: script.chapter,
-        layout: p[4].layout,
-        panels: p[4].panels,
-        palette: theme.palette,
-        isEnding: true,
-      },
+      left: page(4),
+      right: page(5),
     },
   ];
 }

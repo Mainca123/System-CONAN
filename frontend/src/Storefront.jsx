@@ -209,8 +209,8 @@ export function BookDetail({ id, onAdd, onBuyNow, onShop }) {
                         <del className="price-original">{money(selected.listPrice)}</del>
                         <span className="promo-badge">
                           {selected.promotion?.name
-                            ? `${selected.promotion.name} (-${selected.savingsPercent}%)`
-                            : `-${selected.savingsPercent}%`}
+                            ? `${selected.promotion.name} (-${selected.savingsPercent ?? selected.salePercent}%)`
+                            : `-${selected.savingsPercent ?? selected.salePercent}%`}
                         </span>
                       </>
                     )}

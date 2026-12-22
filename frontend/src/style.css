@@ -470,6 +470,10 @@ main { flex: 1; padding-block: 28px 84px; }
   background: radial-gradient(ellipse at 40% 25%, #fff8, transparent 78%), var(--cover-mat, #e9e6ee);
 }
 .book-art--card { aspect-ratio: 1.18; }
+.book-art--preview { width: 100%; aspect-ratio: .9; border-radius: 10px; }
+.book-art--preview .book-cover { width: 68%; }
+.book-art--preview .book-cover-copy strong { font-size: .8rem; }
+.book-art--preview .book-cover-copy small { font-size: .52rem; }
 .book-cover {
   position: relative;
   width: 56%;
@@ -480,6 +484,30 @@ main { flex: 1; padding-block: 28px 84px; }
   box-shadow: 4px 3px 0 #211e3338, 9px 12px 19px #211e3344;
   color: #fff4df;
 }
+.book-cover--image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.book-cover--type {
+  background:
+    radial-gradient(circle at 66% 67%, var(--cover-light) 0 12%, transparent 12.5%),
+    repeating-radial-gradient(ellipse at 66% 108%, transparent 0 6%, #fff2 6.3% 6.6%, transparent 7% 9%),
+    linear-gradient(155deg, var(--cover-dark) 15%, var(--cover-mid) 67%, var(--cover-dark));
+}
+.book-cover--type::before {
+  content: "";
+  position: absolute;
+  inset: 56% 0 0;
+  background: linear-gradient(140deg, var(--cover-mid), var(--cover-dark) 75%);
+  clip-path: polygon(0 70%, 32% 28%, 58% 62%, 100% 18%, 100% 100%, 0 100%);
+}
+.book-cover--type .book-cover-copy { inset: 12% 9% auto 12%; }
+.book-cover--type .book-cover-copy small { color: var(--cover-light); }
+.book-cover--type .book-cover-copy > * {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.book-cover--type .book-cover-copy small { -webkit-line-clamp: 1; }
 .book-cover--illustrated {
   background-image: linear-gradient(180deg, #130e23b5, #130e2338 35%, transparent 57%), url('/media/conan-fiction-covers.webp');
   background-size: 100% 100%, 500% 300%;
@@ -921,6 +949,10 @@ main { flex: 1; padding-block: 28px 84px; }
   animation: leafSheen 860ms ease-in-out forwards;
 }
 .book-running-header {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
   font-size: .68rem;
   font-weight: 700;
   letter-spacing: .12em;
@@ -967,11 +999,14 @@ main { flex: 1; padding-block: 28px 84px; }
   .book-heading { font-size: 1rem; margin-bottom: 6px; }
 }
 .book-title-page {
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   text-align: center;
   gap: 10px;
   padding: 12px 6px;
@@ -1047,7 +1082,7 @@ main { flex: 1; padding-block: 28px 84px; }
   align-items: center;
   gap: 7px;
 }
-.book-page-indicator {
+.book-progress-label {
   margin-left: 6px;
   font-size: .8rem;
   font-weight: 700;
@@ -1091,6 +1126,24 @@ main { flex: 1; padding-block: 28px 84px; }
   display: grid;
   gap: 8px;
 }
+.manga-scan {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  gap: 6px;
+}
+.manga-scan img { flex: 1; min-height: 0; width: 100%; height: 0; object-fit: contain; }
+.manga-scan figcaption { max-height: 34%; overflow: auto; font: 500 .88rem/1.5 var(--serif); text-align: center; }
+.manga-grid--custom .manga-panel { padding: 5%; gap: 12px; }
+.manga-grid--custom :is(.manga-caption, .manga-bubble) {
+  font: 600 .92rem/1.55 var(--sans);
+  padding: 10px 14px;
+  overflow: auto;
+}
+.manga-caption, .manga-bubble, .manga-scan figcaption { overflow-wrap: anywhere; white-space: pre-line; }
+.manga-caption, .manga-bubble { overflow: auto; }
 .manga-grid--opener {
   grid-template-rows: 1.15fr 1fr 1fr;
 }
@@ -1417,13 +1470,48 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .admin-navigation button > svg:last-child { justify-self: end; }
 .admin-content { min-width: 0; }
 .admin-content > .success-note:first-child { margin-top: 0; }
-.admin-catalogue { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
+.admin-catalogue { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.admin-catalogue .panel { container-type: inline-size; }
+.admin-catalogue :is(label, .admin-field) { min-width: 0; }
+.admin-catalogue .heading { margin-bottom: 14px; }
+.admin-catalogue .heading a { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 750; }
+.store-preview { margin-top: 16px; padding: 14px; border-radius: 14px; background: var(--accent-soft); }
+.store-preview h3 { font-size: .94rem; color: var(--accent); }
+.book-checks { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; margin: 10px 0 12px; padding: 0; }
+.book-checks li, .sale-status { display: inline-block; padding: 3px 8px; border-radius: 12px; background: var(--paper); color: var(--muted); font-size: .73rem; font-weight: 750; }
+.book-checks li { background: #ffffffc9; }
+.book-checks .complete, .sale-status[data-status="Đang bán"] { color: var(--positive); background: var(--positive-soft); }
+.book-checks .complete { box-shadow: inset 0 0 0 1px #28624929; }
+.sale-status[data-status="Hết hàng"] { background: var(--negative-soft); color: var(--negative); }
+.store-card { display: grid; grid-template-columns: minmax(0, 32%) minmax(0, 1fr); align-items: center; padding: 10px; gap: 14px; background: white; border-radius: 12px; overflow-wrap: anywhere; }
+.store-card .tile-content { padding: 0; font-size: .88rem; }
+.store-card .tile-title { font-size: 1.12rem; margin-top: 2px; }
+.store-card .tile-author { margin: 1px 0 5px; }
+.store-card .tile-content > div { margin-top: 5px; }
+.admin-catalogue .price-group { color: var(--accent); gap: 5px; }
+.store-preview > small, .opening-sku > small, .preview-editor > small { display: block; margin-top: 6px; font-size: .78rem; color: var(--muted); }
+.book-fields, .sku-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.book-fields .admin-field:first-child, .book-fields .admin-field:last-child { grid-column: 1 / -1; }
+.cover-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cover-actions button { font-size: .82rem; min-height: 36px; }
+.cover-picker small { color: var(--negative); }
+.opening-sku, .preview-editor { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.opening-sku > label { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--accent); }
+.opening-sku input[type="checkbox"] { width: 17px; height: 17px; min-height: 0; margin: 0; flex: none; accent-color: var(--accent); }
+.sku-fields { align-items: end; }
+.sku-fields label { margin: 10px 0 0; font-size: .81rem; }
+.sku-fields label:last-child { grid-column: 1 / -1; }
+.preview-editor summary { cursor: pointer; font-size: .88rem; font-weight: 800; color: var(--accent); }
+.preview-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 6px; margin-top: 12px; }
+.preview-row legend { font-size: .81rem; font-weight: 800; padding: 0 0 5px; }
+.preview-row input { font-size: .81rem; min-height: 38px; padding: 7px 9px; }
+.preview-row input:last-child { grid-column: 1 / -1; }
 .admin-book-form > h2, .admin-documents > h2 { margin-bottom: 15px; }
 .admin-book-form .actions, .admin-documents .actions { margin-top: 15px; }
 .admin-book-index ul {
   display: grid;
   gap: 3px;
-  max-height: min(58vh, 530px);
+  max-height: min(75vh, 820px);
   overflow: auto;
   list-style: none;
   margin: 14px -4px 0;
@@ -1431,7 +1519,7 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 }
 .admin-book-row {
   display: grid;
-  grid-template-columns: 39px minmax(0, 1fr) auto;
+  grid-template-columns: 48px minmax(0, 1fr) auto auto;
   width: 100%;
   gap: 10px;
   text-align: left;
@@ -1442,19 +1530,33 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
 .admin-book-row > span { overflow-wrap: anywhere; }
 .admin-book-row small { display: block; margin-top: 3px; color: var(--muted); font-weight: 500; }
 .admin-book-row > svg { color: var(--accent); }
-.admin-book-row .book-art--mini { width: 39px; height: 46px; border-radius: 6px; }
+.admin-book-row .book-art--mini { width: 48px; height: 62px; border-radius: 6px; }
+.admin-book-row .book-cover { width: 74%; }
 .admin-field { margin-top: 12px; }
 .admin-field label { margin: 0 0 5px; }
 .admin-documents { max-width: 740px; }
 .admin-documents textarea { min-height: 145px; }
 .admin-documents > p { margin: 10px 0; color: var(--muted); }
-.admin-stock h2 { margin-bottom: 10px; }
-.admin-stock .stock { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, .85fr) auto; align-items: end; gap: 8px; padding-block: 12px; border-bottom: 1px solid var(--border); }
-.stock :is(strong, p) { grid-column: 1 / -1; }
+.admin-stock .stock { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+.stock > :is(strong, p, .price-group, button) { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .stock p { color: var(--muted); font-size: .81rem; }
 .stock label { margin: 0; font-size: .8rem; }
-.stock button { white-space: nowrap; }
+.stock button { justify-self: start; }
+.admin-stock form:last-child button { margin-top: 12px; }
 .admin-stock form:last-child h3 { margin-top: 17px; }
+@container (max-width: 390px) {
+  .admin-book-row { grid-template-columns: 48px minmax(0, 1fr) auto; gap: 5px 9px; }
+  .admin-book-row .book-art { grid-row: 1 / 3; }
+  .admin-book-row .sale-status { grid-area: 2 / 2; }
+  .admin-book-row > svg { grid-area: 1 / 3 / 3 / 4; }
+  .preview-row { grid-template-columns: minmax(0, 1fr); }
+  .admin-stock .stock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .store-card { gap: 9px; }
+}
+@container (max-width: 300px) {
+  .sku-fields, .book-fields { grid-template-columns: minmax(0, 1fr); }
+  .store-preview, .opening-sku, .preview-editor { padding: 10px; }
+}
 .admin-content > fieldset > .order-card { margin-top: 12px; }
 .admin-content > fieldset > .order-card h3 { margin-top: 4px; }
 
@@ -1865,6 +1967,7 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
   .book-spine-shadow { display: none; }
   .book-page {
     padding: 18px 16px;
+    min-height: clamp(430px, 120vw, 580px);
     overflow-y: visible;
     background: #fdfaf2;
   }
@@ -1880,7 +1983,14 @@ select:disabled, input:disabled, textarea:disabled { background: #f5f4f7; color:
   }
   .book-body p { font-size: .92rem; line-height: 1.7; }
   .book-preview-controls { padding: 10px 14px; gap: 8px; }
-  .book-preview-controls button { min-height: 38px; padding: 6px 11px; font-size: .82rem; }
+  .book-preview-controls .book-nav-btn { min-height: 38px; padding: 6px 11px; font-size: .82rem; }
+}
+
+@media (max-width: 540px) {
+  .book-dots { order: -1; flex-basis: 100%; justify-content: center; }
+  .book-dots .book-dot { height: 14px; min-width: 14px; }
+  .book-preview-controls { gap: 6px; }
+  .book-preview-controls .book-nav-btn { flex: 1; }
 }
 
 @media (max-width: 640px) {

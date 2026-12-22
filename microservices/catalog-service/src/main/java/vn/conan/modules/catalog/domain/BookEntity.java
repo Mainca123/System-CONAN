@@ -21,6 +21,10 @@ public class BookEntity {
   private String genre;
   @Column(nullable = false, length = 4000)
   private String description;
+  @Column(name = "cover_url", columnDefinition = "LONGTEXT")
+  private String coverUrl;
+  @Column(name = "preview_json", columnDefinition = "LONGTEXT")
+  private String previewJson;
   @Column(nullable = false)
   private boolean active;
 
@@ -66,6 +70,22 @@ public class BookEntity {
 
   public void setDescription(String description) {
     this.description = description;
+  }
+
+  public String getCoverUrl() {
+    return coverUrl;
+  }
+
+  public void setCoverUrl(String coverUrl) {
+    this.coverUrl = coverUrl;
+  }
+
+  public String getPreviewJson() {
+    return previewJson;
+  }
+
+  public void setPreviewJson(String previewJson) {
+    this.previewJson = previewJson;
   }
 
   public boolean isActive() {

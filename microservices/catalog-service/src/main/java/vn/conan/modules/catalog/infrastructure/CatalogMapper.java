@@ -33,11 +33,14 @@ public interface CatalogMapper {
   @Mapping(target = "listPrice", source = "listPrice")
   @Mapping(target = "salePercent", source = "salePercent")
   @Mapping(target = "promotionName", source = "promotionName")
+  @Mapping(target = "coverUrl", source = "book.coverUrl")
   BookSummaryResponse toSummary(
       BookEntity book, Integer price, long available,
       Integer listPrice, Integer salePercent, String promotionName);
 
   @Mapping(target = "variants", source = "variants")
+  @Mapping(target = "coverUrl", source = "book.coverUrl")
+  @Mapping(target = "previewJson", source = "book.previewJson")
   BookDetailResponse toDetail(BookEntity book, List<VariantResponse> variants);
 
   @Mapping(target = "id", source = "sku.id")

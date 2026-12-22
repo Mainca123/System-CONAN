@@ -1,6 +1,7 @@
 package vn.conan;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,6 +23,93 @@ class CatalogContractTest {
   private io.restassured.response.ValidatableResponse post(String path, Object body) {
     return given().contentType("application/json").header("X-Internal-Auth", SECRET).body(body)
         .post("/internal/catalog/" + path).then();
+  }
+
+  private RequestSpecification writeAs(String role, Object body) {
+    return given().contentType("application/json").header("X-Conan-Request", "1")
+        .header("X-Internal-Auth", SECRET).header("X-User-Id", "catalog-editor")
+        .header("X-User-Role", role).body(body);
+  }
+
+  private BookRequest bookWith(String cover, String preview) {
+    return new BookRequest("Preview test", "Author", "Mystery", "Description", cover, preview);
+  }
+
+  private void assertStorefront(int id, String cover, String preview) {
+    given().get("/api/catalog").then().statusCode(200)
+        .body("find { it.id == " + id + " }.coverUrl", equalTo(cover))
+        .body("find { it.id == " + id + " }", not(hasKey("previewJson")));
+    given().get("/api/catalog/{id}", id).then().statusCode(200)
+        .body("coverUrl", equalTo(cover)).body("previewJson", equalTo(preview));
+  }
+
+  @Test
+  void adminCreatesAndStaffUpdatesStorefrontCoverAndPreview() {
+    String cover = "https://example.com/books/cover.jpg?size=large";
+    String preview = "{\"pages\":[\"One\",\"Two\",\"Three\",\"Four\",\"Five\"]}";
+    int id = writeAs("admin", bookWith(" " + cover + " ", " " + preview + " "))
+        .post("/api/catalog").then().statusCode(200)
+        .body("coverUrl", equalTo(cover)).body("previewJson", equalTo(preview))
+        .extract().path("id");
+    assertStorefront(id, cover, preview);
+
+    String webp = "data:image/webp;base64," + "AAAA".repeat(45000);
+    String revised = "{\"pages\":[\"I\",\"II\",\"III\",\"IV\",\"V\"]}";
+    writeAs("staff", bookWith(webp, revised)).put("/api/catalog/{id}", id).then().statusCode(200)
+        .body("coverUrl", equalTo(webp)).body("previewJson", equalTo(revised));
+    assertStorefront(id, webp, revised);
+
+    writeAs("staff", bookWith("  ", "\t")).put("/api/catalog/{id}", id).then().statusCode(200);
+    assertStorefront(id, null, null);
+  }
+
+  @Test
+  void rejectsUnsafeCoversAndInvalidPreviewObjects() {
+    String cover = "/covers/example.png";
+    int id = writeAs("staff", bookWith(cover, "{}")).post("/api/catalog").then().statusCode(200)
+        .extract().path("id");
+    for (String unsafe : List.of("javascript:alert(1)", "data:image/svg+xml;base64,AAAA",
+        "data:text/html;base64,AAAA", "//example.com/image", "https:///missing-host",
+        "http://example.com/a b", "/covers/a\nb")) {
+      writeAs("admin", bookWith(unsafe, null)).post("/api/catalog").then().statusCode(400)
+          .body("message", equalTo("Ảnh bìa không hợp lệ. Vui lòng dùng liên kết HTTPS hoặc ảnh PNG/JPG/WebP."));
+    }
+    writeAs("staff", bookWith("javascript:alert(1)", "{}")).put("/api/catalog/{id}", id)
+        .then().statusCode(400);
+    for (String invalid : List.of("{", "[]", "null", "{} {}")) {
+      writeAs("staff", bookWith(cover, invalid)).put("/api/catalog/{id}", id).then().statusCode(400);
+    }
+    writeAs("admin", bookWith("/" + "a".repeat(200000), null)).post("/api/catalog")
+        .then().statusCode(400);
+    writeAs("admin", bookWith(null, "{\"text\":\"" + "a".repeat(50000) + "\"}"))
+        .post("/api/catalog").then().statusCode(400);
+    assertStorefront(id, cover, "{}");
+  }
+
+  @Test
+  void persistsVariantDiscountsAndStockAdjustments() {
+    String cover = "http://example.com/cover.png";
+    String preview = "{\"pages\":[1,2,3,4,5]}";
+    int id = catalog.create(bookWith(cover, preview)).id();
+    String variants = "/api/catalog/" + id + "/variants";
+    writeAs("admin", new VariantRequest(1, "Paperback", 50000, 6, 91))
+        .post(variants).then().statusCode(400);
+    int sku = writeAs("admin", new VariantRequest(1, "Paperback", 50000, 6, 20))
+        .post(variants).then().statusCode(200)
+        .body("coverUrl", equalTo(cover)).body("previewJson", equalTo(preview))
+        .body("variants[0].salePercent", equalTo(20)).extract().path("variants[0].id");
+    given().get("/api/catalog/{id}", id).then().statusCode(200)
+        .body("variants[0].salePercent", equalTo(20)).body("variants[0].price", equalTo(40000));
+
+    String stock = "/api/catalog/stock/" + sku;
+    writeAs("staff", new StockAdjustmentRequest(1, null, -1)).post(stock).then().statusCode(400);
+    writeAs("staff", new StockAdjustmentRequest(2, null, 90)).post(stock).then().statusCode(200)
+        .body("on_hand", equalTo(8));
+    given().get("/api/catalog/{id}", id).then().statusCode(200)
+        .body("variants[0].salePercent", equalTo(90)).body("variants[0].price", equalTo(5000));
+    writeAs("staff", new StockAdjustmentRequest(0, null, 0)).post(stock).then().statusCode(200);
+    given().get("/api/catalog/{id}", id).then().statusCode(200)
+        .body("variants[0].salePercent", equalTo(0)).body("variants[0].price", equalTo(50000));
   }
 
   @Test

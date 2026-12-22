@@ -15,4 +15,13 @@ public record BookRequest(
     String genre,
     @NotBlank(message = "Vui lòng nhập mô tả.")
     @Size(max = 4000, message = "Mô tả tối đa 4000 ký tự.")
-    String description) {}
+    String description,
+    @Size(max = 200000, message = "Ảnh bìa tối đa 200000 ký tự.")
+    String coverUrl,
+    @Size(max = 50000, message = "Nội dung xem trước tối đa 50000 ký tự.")
+    String previewJson) {
+
+  public BookRequest(String title, String author, String genre, String description) {
+    this(title, author, genre, description, null, null);
+  }
+}
