@@ -18,7 +18,7 @@ public record BookRequest(
     String description,
     @Size(max = 200000, message = "Ảnh bìa tối đa 200000 ký tự.")
     String coverUrl,
-    @Size(max = 50000, message = "Nội dung xem trước tối đa 50000 ký tự.")
+    @Size(max = 1000000, message = "Nội dung xem trước tối đa 1000000 ký tự.")
     String previewJson) {
 
   public BookRequest(String title, String author, String genre, String description) {

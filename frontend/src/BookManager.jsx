@@ -140,6 +140,7 @@ export default function BookManager({ catalog, allowArchive = true }) {
   const selectId = useId();
   const books = catalog?.data ?? [];
   const previewJson = serializePreview(preview);
+  const previewCount = (preview?.pages ?? []).filter((p) => Boolean(p?.imageUrl)).length;
   const coverUrl = book.coverUrl?.trim() || null;
 
   function loadBook(next) {
@@ -278,6 +279,7 @@ export default function BookManager({ catalog, allowArchive = true }) {
                 book={{ ...book, coverUrl: /^(https:\/\/|data:image\/)/i.test(coverUrl) ? coverUrl : null }}
                 initial={opening ? sku : null}
                 customPreview={Boolean(previewJson)}
+                previewCount={previewCount}
                 failed={coverFailed}
                 onImageError={() => setCoverFailed(true)}
               />
@@ -310,7 +312,7 @@ export default function BookManager({ catalog, allowArchive = true }) {
                   </>}
                 </div>
               )}
-              <PreviewEditor key={book.id || "new"} value={preview} onChange={setPreview} />
+              <PreviewEditor key={book.id || "new"} value={preview} onChange={setPreview} onError={setError} />
               <div className="actions">
                 <button className="primary">Lưu bộ truyện</button>
                 {book.id && <button type="button" onClick={() => selectBook("")}>Tạo bộ mới</button>}

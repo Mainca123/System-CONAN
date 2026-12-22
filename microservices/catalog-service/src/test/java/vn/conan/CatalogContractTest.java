@@ -54,10 +54,12 @@ class CatalogContractTest {
     assertStorefront(id, cover, preview);
 
     String webp = "data:image/webp;base64," + "AAAA".repeat(45000);
-    String revised = "{\"pages\":[\"I\",\"II\",\"III\",\"IV\",\"V\"]}";
-    writeAs("staff", bookWith(webp, revised)).put("/api/catalog/{id}", id).then().statusCode(200)
-        .body("coverUrl", equalTo(webp)).body("previewJson", equalTo(revised));
-    assertStorefront(id, webp, revised);
+    String pageImg = "data:image/webp;base64," + "AAAA".repeat(25000);
+    String fiveImages = "{\"pages\":[" + String.join(",",
+        Collections.nCopies(5, "{\"imageUrl\":\"" + pageImg + "\"}")) + "]}";
+    writeAs("staff", bookWith(webp, fiveImages)).put("/api/catalog/{id}", id).then().statusCode(200)
+        .body("coverUrl", equalTo(webp)).body("previewJson", equalTo(fiveImages));
+    assertStorefront(id, webp, fiveImages);
 
     writeAs("staff", bookWith("  ", "\t")).put("/api/catalog/{id}", id).then().statusCode(200);
     assertStorefront(id, null, null);
@@ -76,12 +78,18 @@ class CatalogContractTest {
     }
     writeAs("staff", bookWith("javascript:alert(1)", "{}")).put("/api/catalog/{id}", id)
         .then().statusCode(400);
+    for (String unsafePreviewImg : List.of(
+        "{\"pages\":[{\"imageUrl\":\"javascript:alert(1)\"}]}",
+        "{\"pages\":[{\"imageUrl\":\"data:image/svg+xml;base64,AAAA\"}]}")) {
+      writeAs("admin", bookWith(cover, unsafePreviewImg)).post("/api/catalog").then().statusCode(400)
+          .body("message", equalTo("Ảnh đọc thử không hợp lệ. Vui lòng dùng liên kết HTTPS hoặc ảnh PNG/JPG/WebP."));
+    }
     for (String invalid : List.of("{", "[]", "null", "{} {}")) {
       writeAs("staff", bookWith(cover, invalid)).put("/api/catalog/{id}", id).then().statusCode(400);
     }
     writeAs("admin", bookWith("/" + "a".repeat(200000), null)).post("/api/catalog")
         .then().statusCode(400);
-    writeAs("admin", bookWith(null, "{\"text\":\"" + "a".repeat(50000) + "\"}"))
+    writeAs("admin", bookWith(null, "{\"text\":\"" + "a".repeat(1000000) + "\"}"))
         .post("/api/catalog").then().statusCode(400);
     assertStorefront(id, cover, "{}");
   }

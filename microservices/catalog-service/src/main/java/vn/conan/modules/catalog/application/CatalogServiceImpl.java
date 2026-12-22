@@ -381,20 +381,22 @@ public class CatalogServiceImpl implements CatalogService {
         validateCoverUrl(book.coverUrl()), validatePreviewJson(book.previewJson()));
   }
 
+  private static boolean isValidImageUrl(String value) {
+    if (IMAGE_DATA_URL.matcher(value).matches()) return true;
+    try {
+      URI uri = new URI(value);
+      if (value.startsWith("/") && !value.startsWith("//")) return true;
+      return uri.getHost() != null
+          && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()));
+    } catch (URISyntaxException invalid) {
+      return false;
+    }
+  }
+
   private static String validateCoverUrl(String value) {
     if (value == null || value.isBlank()) return null;
     String cover = value.strip();
-    if (IMAGE_DATA_URL.matcher(cover).matches()) return cover;
-    try {
-      URI uri = new URI(cover);
-      if (cover.startsWith("/") && !cover.startsWith("//")) return cover;
-      if (uri.getHost() != null
-          && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
-        return cover;
-      }
-    } catch (URISyntaxException invalid) {
-      // Malformed URIs and unsupported schemes share the same validation message.
-    }
+    if (isValidImageUrl(cover)) return cover;
     throw new BusinessException(400, "Ảnh bìa không hợp lệ. Vui lòng dùng liên kết HTTPS hoặc ảnh PNG/JPG/WebP.");
   }
 
@@ -402,11 +404,25 @@ public class CatalogServiceImpl implements CatalogService {
     if (value == null || value.isBlank()) return null;
     String preview = value.strip();
     try {
-      if (previewReader.readTree(preview).isObject()) return preview;
+      var tree = previewReader.readTree(preview);
+      if (!tree.isObject()) {
+        throw new BusinessException(400, "Nội dung xem trước phải là một đối tượng JSON hợp lệ.");
+      }
+      var pages = tree.get("pages");
+      if (pages != null && pages.isArray()) {
+        for (var page : pages) {
+          if (page.isObject() && page.hasNonNull("imageUrl")) {
+            String imageUrl = page.get("imageUrl").asText("").strip();
+            if (!imageUrl.isEmpty() && !isValidImageUrl(imageUrl)) {
+              throw new BusinessException(400, "Ảnh đọc thử không hợp lệ. Vui lòng dùng liên kết HTTPS hoặc ảnh PNG/JPG/WebP.");
+            }
+          }
+        }
+      }
+      return preview;
     } catch (JsonProcessingException invalid) {
-      // Reject malformed JSON as well as non-object values.
+      throw new BusinessException(400, "Nội dung xem trước phải là một đối tượng JSON hợp lệ.");
     }
-    throw new BusinessException(400, "Nội dung xem trước phải là một đối tượng JSON hợp lệ.");
   }
 
   private static BusinessException notFound() {

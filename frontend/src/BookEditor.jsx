@@ -1,8 +1,8 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { money } from "./api";
 import BookCover from "./BookCover";
 
-export async function compressCover(file) {
+async function compressImage(file, { maxW, maxH, maxChars, quality }) {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
     throw new Error("Vui lòng chọn ảnh PNG, JPEG hoặc WebP.");
   }
@@ -13,7 +13,7 @@ export async function compressCover(file) {
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
     // The limit includes the base64 expansion and data URL prefix.
-    let scale = Math.min(1, 420 / image.width, 600 / image.height);
+    let scale = Math.min(1, maxW / image.width, maxH / image.height);
     while (true) {
       canvas.width = Math.max(1, Math.floor(image.width * scale));
       canvas.height = Math.max(1, Math.floor(image.height * scale));
@@ -21,14 +21,22 @@ export async function compressCover(file) {
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      let url = canvas.toDataURL("image/webp", 0.82);
-      if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", 0.82);
-      if (url.length <= 80000) return url;
+      let url = canvas.toDataURL("image/webp", quality);
+      if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= maxChars || (canvas.width <= 64 && canvas.height <= 64)) return url;
       scale *= 0.85;
     }
   } finally {
     image.close();
   }
+}
+
+export function compressCover(file) {
+  return compressImage(file, { maxW: 420, maxH: 600, maxChars: 80000, quality: 0.82 });
+}
+
+export function compressPreviewPage(file) {
+  return compressImage(file, { maxW: 640, maxH: 920, maxChars: 120000, quality: 0.78 });
 }
 
 export function CoverPicker({ value, onChange, onUpload, failed }) {
@@ -57,40 +65,141 @@ export function CoverPicker({ value, onChange, onUpload, failed }) {
   );
 }
 
-export function PreviewEditor({ value, onChange }) {
-  function changePage(index, field, text) {
-    const pages = Array.from({ length: 5 }, (_, i) => value.pages[i] || {});
-    pages[index] = { ...pages[index], [field]: text };
-    onChange({ ...value, pages });
+export function PreviewEditor({ value, onChange, onError }) {
+  const multiInput = useRef(null);
+  const slotInputs = useRef([]);
+  const [uploading, setUploading] = useState(false);
+  const pages = Array.from({ length: 5 }, (_, i) => value?.pages?.[i] || {});
+  const uploadedCount = pages.filter((p) => Boolean(p?.imageUrl)).length;
+
+  async function uploadSlot(index, file) {
+    setUploading(true);
+    onError?.("");
+    try {
+      const url = await compressPreviewPage(file);
+      const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
+      next[index] = { imageUrl: url };
+      onChange({ pages: next });
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function uploadMultiple(fileList) {
+    const files = Array.from(fileList || []).slice(0, 5);
+    if (!files.length) return;
+    setUploading(true);
+    onError?.("");
+    try {
+      const emptyIndices = pages.map((p, i) => (p.imageUrl ? -1 : i)).filter((i) => i >= 0);
+      const targets = files.length <= emptyIndices.length
+        ? emptyIndices.slice(0, files.length)
+        : files.map((_, i) => i);
+      const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
+      for (let i = 0; i < files.length; i += 1) {
+        const url = await compressPreviewPage(files[i]);
+        next[targets[i]] = { imageUrl: url };
+      }
+      onChange({ pages: next });
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function clearSlot(index) {
+    const next = pages.map((p) => (p.imageUrl ? { imageUrl: p.imageUrl } : {}));
+    next[index] = {};
+    onChange({ pages: next });
   }
 
   return (
     <details className="preview-editor">
-      <summary>Tùy chỉnh đọc thử 5 trang (tùy chọn)</summary>
-      <small>Trang để trống sẽ được tạo tự động theo bộ truyện và thể loại.</small>
-      <label>Tên chương mở đầu
-        <input placeholder="Chương 1 · Vụ án đầu tiên" value={value.chapter ?? ""}
-          onChange={(e) => onChange({ ...value, chapter: e.target.value })} />
-      </label>
-      <label>Câu trích dẫn bìa lót
-        <input value={value.quote ?? ""} onChange={(e) => onChange({ ...value, quote: e.target.value })} />
-      </label>
-      {Array.from({ length: 5 }, (_, i) => (
-        <fieldset className="preview-row" key={i}>
-          <legend>Trang {i + 1}</legend>
-          {[
-            ["caption", "Lời dẫn / Nội dung trang"],
-            ["dialogue", "Lời thoại"],
-            ["imageUrl", "URL ảnh trang (tùy chọn)"],
-          ].map(([key, label]) => (
-            <input key={key} type={key === "imageUrl" ? "url" : "text"}
-              aria-label={`${label} · Trang ${i + 1}`} placeholder={label}
-              value={value.pages[i]?.[key] ?? ""}
-              onInvalid={(e) => { e.target.closest("details").open = true; }}
-              onChange={(e) => changePage(i, key, e.target.value)} />
-          ))}
-        </fieldset>
-      ))}
+      <summary>
+        <span>Ảnh đọc thử 5 trang (tùy chọn)</span>
+        {uploadedCount > 0 && <span className="preview-count">{uploadedCount}/5 ảnh</span>}
+      </summary>
+      <small>Chỉ cần tải tối đa 5 ảnh trang đọc thử từ máy (PNG, JPEG, WebP). Trang chưa tải sẽ dùng minh họa tự động.</small>
+      <input
+        ref={multiInput}
+        hidden
+        type="file"
+        multiple
+        accept="image/png,image/jpeg,image/webp"
+        aria-label="Chọn nhiều ảnh đọc thử"
+        onChange={(event) => {
+          const files = Array.from(event.target.files || []);
+          event.target.value = "";
+          if (files.length) uploadMultiple(files);
+        }}
+      />
+      <div className="preview-upload-bar">
+        <button type="button" disabled={uploading} onClick={() => multiInput.current?.click()}>
+          {uploading ? "Đang nén ảnh…" : "Tải nhiều ảnh (tối đa 5)"}
+        </button>
+        {uploadedCount > 0 && (
+          <button type="button" disabled={uploading} onClick={() => onChange({ pages: [] })}>
+            Xóa tất cả
+          </button>
+        )}
+      </div>
+      <div className="preview-slot-grid">
+        {pages.map((page, i) => (
+          <div className={`preview-slot${page.imageUrl ? " preview-slot--filled" : ""}`} key={i}>
+            <input
+              ref={(el) => { slotInputs.current[i] = el; }}
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label={`Tải ảnh Trang ${i + 1}`}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) uploadSlot(i, file);
+              }}
+            />
+            {page.imageUrl ? (
+              <>
+                <div className="preview-slot-thumb">
+                  <img src={page.imageUrl} alt={`Xem trước Trang ${i + 1}`} />
+                  <span className="preview-slot-badge">Trang {i + 1}</span>
+                </div>
+                <div className="preview-slot-actions">
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label={`Đổi ảnh Trang ${i + 1}`}
+                    onClick={() => slotInputs.current[i]?.click()}
+                  >
+                    Đổi
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    aria-label={`Xóa ảnh Trang ${i + 1}`}
+                    onClick={() => clearSlot(i)}
+                  >
+                    Xóa
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="preview-slot-empty"
+                disabled={uploading}
+                onClick={() => slotInputs.current[i]?.click()}
+              >
+                <strong>Trang {i + 1}</strong>
+                <span>+ Tải ảnh</span>
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </details>
   );
 }
@@ -129,7 +238,7 @@ function saleSummary(book, initial) {
   return { ...cheapest, available: variants.reduce((sum, v) => sum + v.available, 0) };
 }
 
-export function StoreCard({ book, initial, customPreview, failed, onImageError }) {
+export function StoreCard({ book, initial, customPreview, previewCount = 0, failed, onImageError }) {
   const item = saleSummary(book, initial);
   const basic = [book.title, book.author, book.genre, book.description].every((v) => v?.trim());
   const checks = [
@@ -156,7 +265,9 @@ export function StoreCard({ book, initial, customPreview, failed, onImageError }
           <div><SaleStatus item={item} /> {item && <small>· Còn {item.available} cuốn</small>}</div>
         </div>
       </div>
-      <small>Đọc thử 5 trang · {customPreview ? "Tùy chỉnh" : "Tự động"}</small>
+      <small>
+        Đọc thử 5 trang · {previewCount > 0 ? `Đã tải ${previewCount}/5 ảnh` : customPreview ? "Tùy chỉnh" : "Tự động"}
+      </small>
     </section>
   );
 }

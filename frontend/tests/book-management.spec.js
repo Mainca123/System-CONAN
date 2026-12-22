@@ -66,7 +66,7 @@ async function openManager(page, role = "admin") {
   return state;
 }
 
-test("Admin creates a discounted book with a custom cover and a partial five-page preview", async ({ page }) => {
+test("Admin creates a discounted book with a custom cover and uploaded preview page images", async ({ page }) => {
   const state = await openManager(page);
   await expect(page.locator(".admin-book-row").first()).toContainText("Hết hàng");
   await page.getByPlaceholder("Tìm nhanh bộ truyện…").fill("gió");
@@ -85,12 +85,16 @@ test("Admin creates a discounted book with a custom cover and a partial five-pag
   await card.scrollIntoViewIfNeeded();
   await card.locator("img").evaluate((img) => img.decode());
   await page.locator(".preview-editor summary").click();
-  await page.getByLabel("Tên chương mở đầu").fill("Chương 1 · Lá thư");
-  await page.getByLabel("Câu trích dẫn bìa lót").fill("Hẹn gặp khi hè sang.");
-  await page.getByLabel("Lời dẫn / Nội dung trang · Trang 1").fill("Sân trường lặng im.");
-  await page.getByLabel("Lời thoại · Trang 1").fill("Ai gửi thế nhỉ?");
-  await page.getByLabel("URL ảnh trang (tùy chọn) · Trang 3").fill(scan);
-  await page.getByLabel("URL ảnh trang (tùy chọn) · Trang 5").fill(broken);
+  // Pure image-only preview editor: no text inputs inside .preview-editor
+  await expect(page.locator('.preview-editor input:not([type="file"])')).toHaveCount(0);
+  await page.getByLabel("Chọn nhiều ảnh đọc thử").setInputFiles([
+    "public/media/conan-editorial-hero.webp",
+    "public/media/conan-fiction-covers.webp",
+  ]);
+  await expect(page.locator(".preview-count")).toHaveText("2/5 ảnh");
+  await page.getByLabel("Tải ảnh Trang 3").setInputFiles("public/media/conan-editorial-hero.webp");
+  await expect(page.locator(".preview-count")).toHaveText("3/5 ảnh");
+  await expect(page.locator(".store-preview")).toContainText("Đã tải 3/5 ảnh");
   await page.getByRole("button", { name: "Lưu bộ truyện" }).click();
   await expect(page.locator(".stock")).toContainText("Có thể bán 7");
   expect(state.writes).toEqual([
@@ -99,7 +103,12 @@ test("Admin creates a discounted book with a custom cover and a partial five-pag
       volume: 1, edition: "Bìa mềm", price: 50000, quantity: 7, salePercent: 20,
     } },
   ]);
-  expect(JSON.parse(state.book.previewJson).pages[2]).toEqual({ imageUrl: scan });
+  const savedPreview = JSON.parse(state.book.previewJson);
+  expect(savedPreview.pages).toHaveLength(3);
+  for (let i = 0; i < 3; i += 1) {
+    expect(savedPreview.pages[i].imageUrl).toMatch(/^data:image\/(webp|jpeg);base64,/);
+    expect(savedPreview.pages[i].imageUrl.length).toBeLessThanOrEqual(120000);
+  }
   const link = page.getByRole("link", { name: "Xem trên cửa hàng" });
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("href", "/truyen/31");
@@ -114,16 +123,17 @@ test("Admin creates a discounted book with a custom cover and a partial five-pag
   await page.locator(".preview-trigger").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator(".book-art--mini img")).toHaveAttribute("src", cover);
-  await expect(dialog.locator(".manga-chapter-tag")).toHaveText("Chương 1 · Lá thư");
-  await expect(dialog.locator(".book-quote")).toHaveText("Hẹn gặp khi hè sang.");
-  await expect(dialog.locator(".manga-caption")).toHaveText("Sân trường lặng im.");
-  await expect(dialog.locator(".manga-bubble")).toHaveText("Ai gửi thế nhỉ?");
+  const page1Img = dialog.getByRole("img", { name: "Trang 1" });
+  await expect(page1Img).toHaveAttribute("src", /^data:image\/(webp|jpeg);base64,/);
+  await expect.poll(() => page1Img.evaluate((img) => img.naturalWidth > 0 && img.clientHeight > 0)).toBe(true);
   await dialog.getByRole("tab", { name: "Trang 2 – 3" }).click();
-  await expect(dialog.locator(".book-page--left .manga-panel")).toHaveCount(3);
-  const image = dialog.getByRole("img", { name: "Trang 3" });
-  await expect(image).toHaveAttribute("src", scan);
-  await expect.poll(() => image.evaluate((img) => img.naturalWidth > 0 && img.clientHeight > 0)).toBe(true);
+  const page2Img = dialog.getByRole("img", { name: "Trang 2" });
+  const page3Img = dialog.getByRole("img", { name: "Trang 3" });
+  await expect(page2Img).toHaveAttribute("src", /^data:image\/(webp|jpeg);base64,/);
+  await expect(page3Img).toHaveAttribute("src", /^data:image\/(webp|jpeg);base64,/);
+  await expect.poll(() => page3Img.evaluate((img) => img.naturalWidth > 0 && img.clientHeight > 0)).toBe(true);
   await dialog.getByRole("tab", { name: "Trang 4 – 5" }).click();
+  await expect(dialog.locator(".book-page--left .manga-panel")).toHaveCount(3);
   await expect(dialog.locator(".book-page--right .manga-panel")).toHaveCount(2);
   await expect(dialog.locator(".book-page-num")).toHaveText(["TRANG 4", "TRANG 5"]);
   await expect(dialog.getByRole("button", { name: /Mua ngay/ })).toBeVisible();
@@ -131,7 +141,7 @@ test("Admin creates a discounted book with a custom cover and a partial five-pag
 
 test("Staff uploads a compact cover, saves without a price and adds and updates a discounted SKU", async ({ page }) => {
   const state = await openManager(page, "staff");
-  await page.locator('input[type="file"]').setInputFiles("public/media/conan-fiction-covers.webp");
+  await page.getByLabel("Chọn tệp ảnh bìa").setInputFiles("public/media/conan-fiction-covers.webp");
   const image = page.locator(".store-card img");
   await expect(image).toHaveAttribute("src", /^data:image\/(webp|jpeg);base64,/);
   const url = await image.getAttribute("src");
@@ -195,24 +205,29 @@ test("Malformed preview data and broken covers fall back on a small screen", asy
   expect(await page.locator(".book-spread").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test("Draft mode skips the SKU and keeps page 5 in place through editing on mobile", async ({ page }) => {
+test("Draft mode skips the SKU and keeps page 5 image in place through editing on mobile", async ({ page }) => {
   const state = await openManager(page);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.getByLabel("Giá bán mở bán (đ)").fill("20000");
   await page.getByLabel(/Mở bán ngay/).uncheck();
   await page.locator(".preview-editor summary").click();
-  await page.getByLabel("Lời thoại · Trang 5").fill("Mình sẽ quay lại.");
+  await page.getByLabel("Tải ảnh Trang 5").setInputFiles("public/media/conan-fiction-covers.webp");
+  await expect(page.locator(".preview-count")).toHaveText("1/5 ảnh");
   await page.locator(".store-card").scrollIntoViewIfNeeded();
   expect(await page.locator(".admin-catalogue").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.getByRole("button", { name: "Lưu bộ truyện" }).click();
   await page.getByRole("button", { name: "Tạo bộ mới" }).click();
   expect(state.writes).toHaveLength(1);
-  expect(JSON.parse(state.book.previewJson).pages).toEqual([{}, {}, {}, {}, { dialogue: "Mình sẽ quay lại." }]);
+  const pages = JSON.parse(state.book.previewJson).pages;
+  expect(pages).toHaveLength(5);
+  expect(pages.slice(0, 4)).toEqual([{}, {}, {}, {}]);
+  expect(pages[4].imageUrl).toMatch(/^data:image\/(webp|jpeg);base64,/);
   await page.getByLabel("Bộ truyện", { exact: true }).selectOption("31");
   await expect(page.getByRole("heading", { name: "Kho theo SKU" })).toBeVisible();
   await page.locator(".preview-editor summary").click();
-  await expect(page.getByLabel("Lời thoại · Trang 5")).toHaveValue("Mình sẽ quay lại.");
-  await page.getByLabel("Lời thoại · Trang 5").clear();
+  await expect(page.getByRole("img", { name: "Xem trước Trang 5" })).toBeVisible();
+  await page.getByRole("button", { name: "Xóa ảnh Trang 5" }).click();
+  await expect(page.locator(".preview-count")).toHaveCount(0);
   await page.getByRole("button", { name: "Lưu bộ truyện" }).click();
   await expect.poll(() => state.book.previewJson).toBeNull();
 });
