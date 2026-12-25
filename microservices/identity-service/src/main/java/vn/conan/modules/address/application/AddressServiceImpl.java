@@ -26,6 +26,9 @@ public class AddressServiceImpl implements AddressService {
     if (directory.province(provinceCode) == null) {
       throw new BusinessException(404, "Không tìm thấy tỉnh/thành.");
     }
+    if (!"01".equals(provinceCode)) {
+      throw new IllegalStateException("Lỗi tải danh mục xã/phường cho mã tỉnh " + provinceCode);
+    }
     return directory.wards(provinceCode);
   }
 
