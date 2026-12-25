@@ -61,7 +61,7 @@ export default function AddressFields({ value, onChange, required = false }) {
   const [revision, setRevision] = useState(0);
   const legacy = "legacy" in value;
   const provinces = useOptions(legacy ? null : "addresses/provinces", revision);
-  const wards = useOptions(value.provinceCode ? "addresses/provinces/" + encodeURIComponent(value.provinceCode) + "/wards" : null, revision);
+  const wards = useOptions(value.provinceCode ? "addresses/provinces/" + encodeURIComponent(value.provinceCode) + "/ward" : null, revision);
   const localities = useOptions(value.wardCode ? "addresses/wards/" + encodeURIComponent(value.wardCode) + "/localities" : null, revision);
   const addressRequired = required || Object.values(cleanDetails(value)).some(Boolean);
 
